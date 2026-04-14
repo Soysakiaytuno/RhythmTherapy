@@ -26,7 +26,8 @@ async function iniciarSistema() {
     if (exito) {
         statusText.innerText = "¡Sistema Activo! Leyendo poses en tiempo real.";
         statusText.style.color = "#4CAF50";
-        window.requestAnimationFrame(bucleDeJuego);
+        // CAMBIO 1: Reemplazamos requestAnimationFrame por setTimeout a 33ms (aprox 30 FPS)
+        setTimeout(bucleDeJuego, 33);
     } else {
         statusText.innerText = "Error: No se pudo cargar la cámara o el modelo.";
         statusText.style.color = "#ff4444";
@@ -46,5 +47,7 @@ async function bucleDeJuego() {
             miSocket.enviarDato(prediccionActual.clase, prediccionActual.probabilidad);
         }
     }
-    window.requestAnimationFrame(bucleDeJuego);
+    
+    // CAMBIO 2: Volvemos a llamarlo con setTimeout en lugar de requestAnimationFrame
+    setTimeout(bucleDeJuego, 33);
 }
