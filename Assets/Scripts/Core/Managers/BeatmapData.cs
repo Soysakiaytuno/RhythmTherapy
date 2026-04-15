@@ -10,14 +10,11 @@ namespace RhythmHealth.Data
         LoadMinigame, 
         ActionCue, 
         CustomCommand,
-        ChangeBPM,      // NUEVO: Cambia la velocidad
-        ChangeVolume    // NUEVO: Cambia el volumen de la música
+        ChangeBPM,
+        ChangeVolume
     }
 
-    public enum TimingAccuracy 
-    { 
-        Perfect, Good, Barely, Miss, Empty 
-    }
+    public enum TimingAccuracy { Perfect, Good, Barely, Miss, Empty }
 
     [Serializable]
     public struct EventParameter
@@ -35,6 +32,10 @@ namespace RhythmHealth.Data
         public float targetBeat;
         public float preWarningBeats;
         
+        [Header("Duración Visual (UX y Lógica)")]
+        public float lengthInBeats = 0.5f;
+        public bool isStretchable = false;
+        
         public BeatmapEventType type;
 
         [Header("Configuración: Load Minigame")]
@@ -49,7 +50,6 @@ namespace RhythmHealth.Data
         public List<EventParameter> parameters;
 
         [Header("Configuración: System (BPM / Volumen)")]
-        [Tooltip("Escribe aquí el nuevo BPM (Ej: 140) o el nuevo Volumen (Ej: 0.5)")]
         public float systemTargetValue;
     }
 

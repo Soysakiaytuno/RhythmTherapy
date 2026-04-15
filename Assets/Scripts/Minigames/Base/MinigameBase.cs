@@ -12,73 +12,38 @@ namespace RhythmHealth.Minigames
     public abstract class MinigameBase : MonoBehaviour
     {
         [Header("Configuración Base del Minijuego")]
-        [Tooltip("Nombre interno del minijuego para depuración")]
         public string minigameName = "Minijuego Base";
 
-        /// <summary>
-        /// Se llama cuando el EventManager empieza a pre-cargar este minijuego.
-        /// Útil para inicializar variables, bajar telones o preparar modelos antes de que se vea en pantalla.
-        /// </summary>
-        public virtual void OnPreLoad()
-        {
-            Debug.Log($"[{minigameName}] Pre-cargando...");
-        }
+        public virtual void OnPreLoad() { Debug.Log($"[{minigameName}] Pre-cargando..."); }
+        public virtual void OnStart() { Debug.Log($"[{minigameName}] Iniciado."); }
+        public virtual void OnCueWarning(PlayerAction expectedPose) { Debug.Log($"[{minigameName}] Aviso de Cue: {expectedPose}"); }
 
-        /// <summary>
-        /// Se llama en el momento exacto en que este minijuego se vuelve el principal en pantalla.
-        /// </summary>
-        public virtual void OnStart()
-        {
-            Debug.Log($"[{minigameName}] Iniciado.");
-        }
-
-        /// <summary>
-        /// El EventManager avisa que se acerca el momento de hacer una pose.
-        /// El minijuego debe mostrar un aviso visual o sonoro al paciente (Ej: Grito de pirata).
-        /// </summary>
-        /// <param name="expectedPose">La pose que se le pedirá al jugador.</param>
-        public virtual void OnCueWarning(PlayerAction expectedPose)
-        {
-            Debug.Log($"[{minigameName}] Aviso de Cue: {expectedPose}");
-        }
-
-        /// <summary>
-        /// El paciente hizo la pose correctamente a tiempo.
-        /// </summary>
-        /// <param name="accuracy">Nivel de precisión (Perfect, Good, Barely).</param>
+        // --- CUES INSTANTÁNEOS (GOLPES RÁPIDOS) ---
         public abstract void OnCueSuccess(TimingAccuracy accuracy);
-
-        /// <summary>
-        /// El paciente NO hizo la pose o se le pasó el tiempo.
-        /// </summary>
         public abstract void OnCueMiss();
-
-        /// <summary>
-        /// El paciente hizo la pose correcta, pero demasiado pronto (Spamming).
-        /// </summary>
         public abstract void OnCueEmpty();
 
-        /// <summary>
-        /// El EventManager avisa que un comando dinámico personalizado está por ejecutarse.
-        /// </summary>
-        public virtual void OnCommandWarning(string commandID, List<EventParameter> parameters)
-        {
-            // Opcional: Preparar animación anticipada.
-        }
+        // --- CUES MANTENIDOS (HOLD POSES) - [NUEVOS] ---
+        // Son virtuales para que no sea obligatorio programarlos en minijuegos simples.
+        
+        /// <summary>El jugador ACERTÓ el inicio de la pose mantenida.</summary>
+        public virtual void OnCueHoldStart(TimingAccuracy accuracy) { }
 
-        /// <summary>
-        /// Ejecuta un comando dinámico definido en el Editor de Niveles.
-        /// </summary>
+        /// <summary>Se llama frame a frame mientras mantiene. Útil para barras de carga (progress va de 0.0 a 1.0)</summary>
+        public virtual void OnCueHoldUpdate(float progress) { }
+
+        /// <summary>El jugador aguantó exitosamente hasta el final del tiempo estipulado.</summary>
+        public virtual void OnCueHoldComplete() { }
+
+        /// <summary>El jugador soltó la pose (cambió a otra o a reposo) ANTES de tiempo.</summary>
+        public virtual void OnCueHoldDrop() { }
+
+        // --- COMANDOS DINÁMICOS ---
+        public virtual void OnCommandWarning(string commandID, List<EventParameter> parameters) { }
         public abstract void ExecuteCommand(string commandID, List<EventParameter> parameters);
-
-        /// <summary>
-        /// Devuelve una lista de todos los comandos (Strings) que este minijuego es capaz de ejecutar.
-        /// Esto es CRUCIAL para que el Editor de Unity pueda poblar los menús desplegables automáticamente.
-        /// </summary>
         public abstract List<string> GetAvailableCommands();
 
-        // --- Funciones de Utilidad para procesar EventParameters fácilmente ---
-
+        // --- Funciones de Utilidad ---
         protected string GetStringParam(string key, List<EventParameter> parameters, string defaultValue = "")
         {
             if (parameters == null) return defaultValue;

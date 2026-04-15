@@ -5,16 +5,16 @@ m_ProjectFiles:
     m_ContentTrackingEnabled: 1
     m_ModificationDate:
       serializedVersion: 2
-      ticks: 639116254798364825
-    m_Hash: 1963157244
+      ticks: 639117357579343180
+    m_Hash: 3411266789
   m_LockFileStatus:
     m_FilePath: C:/Users/Mijael Ander/Documents/ia/proyectofinal/RhythmGameIA/Packages/packages-lock.json
     m_PathExists: 1
     m_ContentTrackingEnabled: 1
     m_ModificationDate:
       serializedVersion: 2
-      ticks: 639116254798451001
-    m_Hash: 3769358423
+      ticks: 639117357579350435
+    m_Hash: 3034174635
 m_EmbeddedPackageManifests:
   m_ManifestsStatus: {}
 m_LocalPackages:

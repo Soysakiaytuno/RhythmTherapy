@@ -7,22 +7,22 @@ namespace RhythmHealth.Core.Rhythm
 {
     /// <summary>
     /// Lee el BeatmapData, vigila el metrónomo y ejecuta los eventos en el momento exacto.
+    /// Actualizado con soporte para "Hold" (Mantenimiento de Poses).
     /// </summary>
     public class RhythmEventManager : MonoBehaviour
     {
         [Header("Dependencias")]
         public InputManager inputManager;
         
-        // El nivel que estamos jugando actualmente
         private BeatmapData currentLevel;
         
-        // Usamos una clase interna para rastrear qué eventos ya se dispararon (para no repetirlos)
         private class RuntimeEvent
         {
             public BeatmapEvent data;
             public bool hasFiredPreWarning = false;
             public bool hasFiredAction = false;
-            public bool isCueActive = false; // Solo para ActionCues
+            public bool isCueActive = false; 
+            public bool isHolding = false; // NUEVO: Estado de mantenimiento activo
         }
 
         private List<RuntimeEvent> runtimeEvents = new List<RuntimeEvent>();
@@ -39,21 +39,17 @@ namespace RhythmHealth.Core.Rhythm
                 inputManager.OnInputReceived -= HandlePlayerInput;
         }
 
-        /// <summary>
-        /// Se llama desde el GameManager al iniciar un nivel.
-        /// </summary>
         public void LoadLevelData(BeatmapData levelData)
         {
             currentLevel = levelData;
             runtimeEvents.Clear();
 
-            // Creamos copias de estado para no modificar el ScriptableObject original
             foreach (var ev in currentLevel.events)
             {
                 runtimeEvents.Add(new RuntimeEvent { data = ev });
             }
 
-            Debug.Log($"[EventManager] Nivel '{currentLevel.songTitle}' cargado con {runtimeEvents.Count} eventos.");
+            Debug.Log($"[EventManager] Nivel '{currentLevel.songTitle}' cargado.");
         }
 
         private void Update()
@@ -64,7 +60,7 @@ namespace RhythmHealth.Core.Rhythm
 
             foreach (var rEvent in runtimeEvents)
             {
-                // 1. Evaluar PRE-FUNCIÓN (Aviso)
+                // 1. PRE-FUNCIÓN (Aviso)
                 float preWarningTime = rEvent.data.targetBeat - rEvent.data.preWarningBeats;
                 if (!rEvent.hasFiredPreWarning && currentBeat >= preWarningTime)
                 {
@@ -72,14 +68,14 @@ namespace RhythmHealth.Core.Rhythm
                     FirePreFunction(rEvent);
                 }
 
-                // 2. Evaluar ACCIÓN PRINCIPAL (Ejecución)
+                // 2. ACCIÓN PRINCIPAL
                 if (!rEvent.hasFiredAction && currentBeat >= rEvent.data.targetBeat)
                 {
                     rEvent.hasFiredAction = true;
                     FireActionFunction(rEvent);
                 }
 
-                // 3. Evaluar CUES EXPIRADOS (Miss)
+                // 3. CUES NO RESPONDIDOS (Miss)
                 if (rEvent.isCueActive && rEvent.data.type == BeatmapEventType.ActionCue)
                 {
                     float expirationTime = rEvent.data.targetBeat + rEvent.data.tolerance;
@@ -87,6 +83,23 @@ namespace RhythmHealth.Core.Rhythm
                     {
                         rEvent.isCueActive = false;
                         ResolveCue(TimingAccuracy.Miss, rEvent.data);
+                    }
+                }
+
+                // 4. NUEVO: CUES EN MANTENIMIENTO (Hold)
+                if (rEvent.isHolding)
+                {
+                    float holdEndTime = rEvent.data.targetBeat + rEvent.data.lengthInBeats;
+                    float progress = Mathf.Clamp01((currentBeat - rEvent.data.targetBeat) / rEvent.data.lengthInBeats);
+                    
+                    // Actualizamos visualmente la barra de progreso
+                    UpdateHoldCue(progress, rEvent.data);
+
+                    // Si el jugador llegó a la meta sin soltar
+                    if (currentBeat >= holdEndTime)
+                    {
+                        rEvent.isHolding = false;
+                        CompleteHoldCue(rEvent.data);
                     }
                 }
             }
@@ -97,81 +110,110 @@ namespace RhythmHealth.Core.Rhythm
             switch (rEvent.data.type)
             {
                 case BeatmapEventType.LoadMinigame:
-                    Debug.Log($"[PRE-LOAD] Instanciando prefab invisible: {rEvent.data.minigamePrefab?.name}");
-                    // TODO: Llamar al MinigameLoader para pre-cargar
+                    // TODO: Instanciar prefab
                     break;
                 case BeatmapEventType.ActionCue:
-                    rEvent.isCueActive = true; // Nace el "Fantasma" que evalúa el input
-                    Debug.Log($"[PRE-CUE] ¡Aviso! Prepárate para: {rEvent.data.expectedPose}");
-                    // TODO: Llamar a MinigameBase.OnCueWarning
+                    rEvent.isCueActive = true; 
+                    // TODO: Enviar OnCueWarning al MinigameBase
                     break;
                 case BeatmapEventType.CustomCommand:
-                    Debug.Log($"[PRE-CMD] Aviso de comando: {rEvent.data.commandID}");
-                    // TODO: Llamar a MinigameBase.OnCommandWarning
+                    // TODO: Enviar OnCommandWarning al MinigameBase
                     break;
             }
         }
 
         private void FireActionFunction(RuntimeEvent rEvent)
         {
-            switch (rEvent.data.type)
-            {
-                case BeatmapEventType.LoadMinigame:
-                    Debug.Log($"[ACTION] Mostrando Minijuego nuevo y destruyendo el viejo.");
-                    // TODO: Llamar al MinigameLoader para hacer el switch visible
-                    break;
-                case BeatmapEventType.CustomCommand:
-                    Debug.Log($"[ACTION] Ejecutando comando: {rEvent.data.commandID}");
-                    // TODO: Llamar a MinigameBase.ExecuteCommand
-                    break;
-                case BeatmapEventType.ActionCue:
-                    // El ActionCue no hace nada en este frame exacto, 
-                    // simplemente se queda esperando el Input del jugador en HandlePlayerInput()
-                    break;
-            }
+            // LoadMinigame y CustomCommand se ejecutan aquí. ActionCue espera al Input.
         }
 
         /// <summary>
-        /// Escucha al InputManager (Python). Si hay un Cue activo, lo evalúa.
+        /// Escucha al InputManager (Python).
         /// </summary>
         private void HandlePlayerInput(PlayerAction action)
         {
+            if (currentLevel == null) return;
+            
             float currentBeat = RhythmConductor.Instance.GetCurrentBeat();
 
             foreach (var rEvent in runtimeEvents)
             {
+                // A) EL JUGADOR DA EL GOLPE INICIAL
                 if (rEvent.isCueActive && rEvent.data.type == BeatmapEventType.ActionCue)
                 {
-                    // Si la pose no es la esperada, la ignoramos.
                     if (action != rEvent.data.expectedPose) continue;
 
-                    // El jugador hizo la pose. ¿En qué momento la hizo?
                     float diff = Mathf.Abs(currentBeat - rEvent.data.targetBeat);
 
                     if (diff <= rEvent.data.tolerance)
                     {
-                        // ¡Acierto dentro de la ventana de tolerancia!
                         TimingAccuracy acc = (diff <= rEvent.data.tolerance * 0.3f) ? TimingAccuracy.Perfect : 
                                              (diff <= rEvent.data.tolerance * 0.7f) ? TimingAccuracy.Good : 
                                              TimingAccuracy.Barely;
                         
-                        rEvent.isCueActive = false; // Matamos el Cue
-                        ResolveCue(acc, rEvent.data);
+                        rEvent.isCueActive = false; 
+
+                        // NUEVA BIFURCACIÓN: ¿Es un golpe o un mantenimiento?
+                        if (rEvent.data.isStretchable)
+                        {
+                            rEvent.isHolding = true;
+                            StartHoldCue(acc, rEvent.data);
+                        }
+                        else
+                        {
+                            ResolveCue(acc, rEvent.data);
+                        }
                     }
                     else if (currentBeat < rEvent.data.targetBeat - rEvent.data.tolerance)
                     {
-                        // Lo hizo después del Pre-Warning pero ANTES de la ventana de acierto (SPAM)
+                        // Spamming
                         rEvent.isCueActive = false;
                         ResolveCue(TimingAccuracy.Empty, rEvent.data);
+                    }
+                }
+                // B) EL JUGADOR YA ESTABA MANTENIENDO, PERO CAMBIA DE POSE
+                else if (rEvent.isHolding)
+                {
+                    // Si mientras debía mantener, hace otra pose o se va a Reposo...
+                    if (action != rEvent.data.expectedPose)
+                    {
+                        rEvent.isHolding = false;
+                        DropHoldCue(rEvent.data);
                     }
                 }
             }
         }
 
+        // --- ENLACES AL MINIJUEGO VISUAL (Mocks por ahora) ---
+
         private void ResolveCue(TimingAccuracy result, BeatmapEvent cueData)
         {
-            Debug.Log($"<color=#00FFFF>[RESULTADO CUE] {cueData.expectedPose} evaluada como: {result}</color>");
-            // TODO: Enviar el resultado al MinigameBase instanciado para que reaccione.
+            Debug.Log($"<color=#00FF00>[HIT CUE] {cueData.expectedPose} -> {result}</color>");
+            // TODO: Llamar a OnCueSuccess / OnCueMiss
+        }
+
+        private void StartHoldCue(TimingAccuracy result, BeatmapEvent cueData)
+        {
+            Debug.Log($"<color=#00FFFF>[HOLD START] {cueData.expectedPose} iniciada con {result}. ¡Mantén por {cueData.lengthInBeats} beats!</color>");
+            // TODO: Llamar a OnCueHoldStart
+        }
+
+        private void UpdateHoldCue(float progress, BeatmapEvent cueData)
+        {
+            // Se actualiza frame a frame (progress 0.0 -> 1.0)
+            // TODO: Llamar a OnCueHoldUpdate
+        }
+
+        private void CompleteHoldCue(BeatmapEvent cueData)
+        {
+            Debug.Log($"<color=#00FFFF>[HOLD COMPLETE] ¡{cueData.expectedPose} mantenida con éxito!</color>");
+            // TODO: Llamar a OnCueHoldComplete
+        }
+
+        private void DropHoldCue(BeatmapEvent cueData)
+        {
+            Debug.Log($"<color=#FF0000>[HOLD DROP] La pose {cueData.expectedPose} se soltó antes de tiempo.</color>");
+            // TODO: Llamar a OnCueHoldDrop
         }
     }
 }
