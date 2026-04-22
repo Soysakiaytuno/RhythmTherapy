@@ -1,19 +1,23 @@
 using System.Collections.Generic;
 using UnityEngine;
-using RhythmHealth.Data;
 using RhythmHealth.Core.Input;
+using RhythmHealth.Data;
 
 namespace RhythmHealth.Core.Rhythm
 {
-    /// <summary>
-    /// Lee el BeatmapData, vigila el metrónomo y ejecuta los eventos en el momento exacto.
-    /// Actualizado con soporte para "Hold" (Mantenimiento de Poses).
-    /// </summary>
     public class RhythmEventManager : MonoBehaviour
     {
         [Header("Dependencias")]
         public InputManager inputManager;
         
+        [Header("Contenedor Visual (NUEVO)")]
+        [Tooltip("Arrastra aquí tu objeto [MINIGAME_CONTAINER] para limpiar los robots viejos")]
+        public Transform minigameContainer;
+        
+        [Header("Ajustes Globales")]
+        public float globalMinTolerance = 0.75f;
+
+        private RhythmHealth.Minigames.MinigameBase currentActiveMinigame;
         private BeatmapData currentLevel;
         
         private class RuntimeEvent
@@ -22,84 +26,155 @@ namespace RhythmHealth.Core.Rhythm
             public bool hasFiredPreWarning = false;
             public bool hasFiredAction = false;
             public bool isCueActive = false; 
-            public bool isHolding = false; // NUEVO: Estado de mantenimiento activo
+            public bool isHolding = false;
+            
+            public int nextWarningBeatToFire = -999;
+            public float nextHoldTickToFire = -999f;
         }
 
         private List<RuntimeEvent> runtimeEvents = new List<RuntimeEvent>();
 
-        private void OnEnable()
+        private void Awake()
         {
-            if (inputManager != null)
-                inputManager.OnInputReceived += HandlePlayerInput;
+            if (inputManager == null) inputManager = FindObjectOfType<InputManager>();
         }
 
-        private void OnDisable()
+        public void LoadLevel(BeatmapData levelData)
         {
-            if (inputManager != null)
-                inputManager.OnInputReceived -= HandlePlayerInput;
-        }
-
-        public void LoadLevelData(BeatmapData levelData)
-        {
-            currentLevel = levelData;
-            runtimeEvents.Clear();
-
-            foreach (var ev in currentLevel.events)
+            // 1. DESTRUCCIÓN SEGURA: Limpia el minijuego activo antes de perder su memoria
+            if (currentActiveMinigame != null) 
             {
-                runtimeEvents.Add(new RuntimeEvent { data = ev });
+                Destroy(currentActiveMinigame.gameObject);
+                currentActiveMinigame = null;
             }
 
-            Debug.Log($"[EventManager] Nivel '{currentLevel.songTitle}' cargado.");
+            // 2. LIMPIEZA DE CONTENEDOR: Barremos cualquier otro clon escondido
+            if (minigameContainer != null)
+            {
+                foreach (Transform child in minigameContainer)
+                {
+                    Destroy(child.gameObject);
+                }
+            }
+
+            currentLevel = levelData;
+            runtimeEvents.Clear();
+            
+            if (currentLevel != null)
+            {
+                foreach (var ev in currentLevel.events)
+                    runtimeEvents.Add(new RuntimeEvent { data = ev });
+            }
         }
 
         private void Update()
         {
-            if (currentLevel == null || RhythmConductor.Instance == null) return;
-
+            if (RhythmConductor.Instance == null || currentLevel == null) return;
             float currentBeat = RhythmConductor.Instance.GetCurrentBeat();
+            if (currentBeat < 0) return; 
 
+            ProcessEvents(currentBeat);
+        }
+
+        private void ProcessEvents(float currentBeat)
+        {
             foreach (var rEvent in runtimeEvents)
             {
-                // 1. PRE-FUNCIÓN (Aviso)
-                float preWarningTime = rEvent.data.targetBeat - rEvent.data.preWarningBeats;
-                if (!rEvent.hasFiredPreWarning && currentBeat >= preWarningTime)
+                if (rEvent.data.type != BeatmapEventType.MinigameBlock) continue;
+
+                float warningBeat = rEvent.data.targetBeat - rEvent.data.preWarningBeats;
+                if (!rEvent.hasFiredPreWarning && currentBeat >= warningBeat)
                 {
                     rEvent.hasFiredPreWarning = true;
+                    rEvent.nextWarningBeatToFire = Mathf.CeilToInt(warningBeat);
                     FirePreFunction(rEvent);
                 }
 
-                // 2. ACCIÓN PRINCIPAL
+                if (rEvent.hasFiredPreWarning && !rEvent.hasFiredAction)
+                {
+                    if (currentBeat >= rEvent.nextWarningBeatToFire)
+                    {
+                        int beatsLeft = Mathf.RoundToInt(rEvent.data.targetBeat - rEvent.nextWarningBeatToFire);
+                        if (beatsLeft > 0 && currentActiveMinigame != null)
+                            currentActiveMinigame.OnBlockBeatWarning(rEvent.data.blockID, beatsLeft, rEvent.data.parameters);
+                        rEvent.nextWarningBeatToFire++;
+                    }
+                }
+
                 if (!rEvent.hasFiredAction && currentBeat >= rEvent.data.targetBeat)
                 {
                     rEvent.hasFiredAction = true;
                     FireActionFunction(rEvent);
                 }
 
-                // 3. CUES NO RESPONDIDOS (Miss)
-                if (rEvent.isCueActive && rEvent.data.type == BeatmapEventType.ActionCue)
+                if (rEvent.isCueActive && rEvent.data.requiresInput)
                 {
-                    float expirationTime = rEvent.data.targetBeat + rEvent.data.tolerance;
-                    if (currentBeat > expirationTime)
+                    if (!rEvent.isHolding)
                     {
-                        rEvent.isCueActive = false;
-                        ResolveCue(TimingAccuracy.Miss, rEvent.data);
+                        float difference = currentBeat - rEvent.data.targetBeat; 
+                        float activeTolerance = Mathf.Max(rEvent.data.tolerance, globalMinTolerance);
+
+                        if (Mathf.Abs(difference) <= activeTolerance)
+                        {
+                            if (inputManager != null && inputManager.CurrentAction == rEvent.data.expectedPose)
+                            {
+                                if (rEvent.data.isStretchable)
+                                {
+                                    rEvent.isHolding = true;
+                                    if (currentActiveMinigame != null) currentActiveMinigame.OnCueHoldStart(rEvent.data.blockID, TimingAccuracy.Perfect, rEvent.data.parameters);
+                                }
+                                else
+                                {
+                                    rEvent.isCueActive = false;
+                                    if (currentActiveMinigame != null) currentActiveMinigame.OnCueSuccess(rEvent.data.blockID, TimingAccuracy.Perfect, rEvent.data.parameters);
+                                }
+                            }
+                        }
+                        else if (difference > activeTolerance)
+                        {
+                            rEvent.isCueActive = false;
+                            if (currentActiveMinigame != null) currentActiveMinigame.OnCueMiss(rEvent.data.blockID, rEvent.data.parameters);
+                        }
+                    }
+                    else 
+                    {
+                        if (inputManager != null && inputManager.CurrentAction != rEvent.data.expectedPose)
+                        {
+                            rEvent.isHolding = false;
+                            rEvent.isCueActive = false;
+                            if (currentActiveMinigame != null) currentActiveMinigame.OnCueHoldDrop(rEvent.data.blockID, rEvent.data.parameters);
+                        }
                     }
                 }
 
-                // 4. NUEVO: CUES EN MANTENIMIENTO (Hold)
-                if (rEvent.isHolding)
+                if (rEvent.isHolding && rEvent.data.isStretchable)
                 {
-                    float holdEndTime = rEvent.data.targetBeat + rEvent.data.lengthInBeats;
-                    float progress = Mathf.Clamp01((currentBeat - rEvent.data.targetBeat) / rEvent.data.lengthInBeats);
-                    
-                    // Actualizamos visualmente la barra de progreso
-                    UpdateHoldCue(progress, rEvent.data);
+                    if (rEvent.nextHoldTickToFire == -999f) 
+                        rEvent.nextHoldTickToFire = Mathf.Round(currentBeat * 2f) / 2f;
 
-                    // Si el jugador llegó a la meta sin soltar
-                    if (currentBeat >= holdEndTime)
+                    if (currentBeat >= rEvent.nextHoldTickToFire)
+                    {
+                        float targetEndBeat = rEvent.data.targetBeat + rEvent.data.lengthInBeats;
+                        float beatsLeftToRelease = targetEndBeat - rEvent.nextHoldTickToFire;
+                        
+                        if (beatsLeftToRelease > 0 && currentActiveMinigame != null)
+                            currentActiveMinigame.OnCueHoldTick(rEvent.data.blockID, rEvent.nextHoldTickToFire, beatsLeftToRelease, rEvent.data.parameters);
+                        rEvent.nextHoldTickToFire += 0.5f;
+                    }
+
+                    float totalDuration = rEvent.data.lengthInBeats;
+                    float elapsed = currentBeat - rEvent.data.targetBeat;
+                    
+                    if (elapsed >= totalDuration)
                     {
                         rEvent.isHolding = false;
-                        CompleteHoldCue(rEvent.data);
+                        rEvent.isCueActive = false;
+                        if (currentActiveMinigame != null) currentActiveMinigame.OnCueHoldComplete(rEvent.data.blockID, rEvent.data.parameters);
+                    }
+                    else
+                    {
+                        float progress = Mathf.Clamp01(elapsed / totalDuration);
+                        if (currentActiveMinigame != null) currentActiveMinigame.OnCueHoldUpdate(rEvent.data.blockID, progress, rEvent.data.parameters);
                     }
                 }
             }
@@ -107,113 +182,38 @@ namespace RhythmHealth.Core.Rhythm
 
         private void FirePreFunction(RuntimeEvent rEvent)
         {
-            switch (rEvent.data.type)
+            if (rEvent.data.blockID == "SwitchGame")
             {
-                case BeatmapEventType.LoadMinigame:
-                    // TODO: Instanciar prefab
-                    break;
-                case BeatmapEventType.ActionCue:
-                    rEvent.isCueActive = true; 
-                    // TODO: Enviar OnCueWarning al MinigameBase
-                    break;
-                case BeatmapEventType.CustomCommand:
-                    // TODO: Enviar OnCommandWarning al MinigameBase
-                    break;
+                if (rEvent.data.minigamePrefab != null)
+                {
+                    if (currentActiveMinigame != null) Destroy(currentActiveMinigame.gameObject);
+                    
+                    // SOLUCIÓN: Metemos al clon dentro de la caja fuerte para evitar desorden
+                    GameObject go = minigameContainer != null 
+                                    ? Instantiate(rEvent.data.minigamePrefab, minigameContainer)
+                                    : Instantiate(rEvent.data.minigamePrefab);
+                                    
+                    currentActiveMinigame = go.GetComponent<RhythmHealth.Minigames.MinigameBase>();
+                    if (currentActiveMinigame != null) currentActiveMinigame.OnPreLoad();
+                }
+            }
+            else 
+            {
+                if (rEvent.data.requiresInput) rEvent.isCueActive = true; 
+                if (currentActiveMinigame != null) currentActiveMinigame.OnBlockWarning(rEvent.data.blockID, rEvent.data.parameters);
             }
         }
 
         private void FireActionFunction(RuntimeEvent rEvent)
         {
-            // LoadMinigame y CustomCommand se ejecutan aquí. ActionCue espera al Input.
-        }
-
-        /// <summary>
-        /// Escucha al InputManager (Python).
-        /// </summary>
-        private void HandlePlayerInput(PlayerAction action)
-        {
-            if (currentLevel == null) return;
-            
-            float currentBeat = RhythmConductor.Instance.GetCurrentBeat();
-
-            foreach (var rEvent in runtimeEvents)
+            if (rEvent.data.blockID == "SwitchGame")
             {
-                // A) EL JUGADOR DA EL GOLPE INICIAL
-                if (rEvent.isCueActive && rEvent.data.type == BeatmapEventType.ActionCue)
-                {
-                    if (action != rEvent.data.expectedPose) continue;
-
-                    float diff = Mathf.Abs(currentBeat - rEvent.data.targetBeat);
-
-                    if (diff <= rEvent.data.tolerance)
-                    {
-                        TimingAccuracy acc = (diff <= rEvent.data.tolerance * 0.3f) ? TimingAccuracy.Perfect : 
-                                             (diff <= rEvent.data.tolerance * 0.7f) ? TimingAccuracy.Good : 
-                                             TimingAccuracy.Barely;
-                        
-                        rEvent.isCueActive = false; 
-
-                        // NUEVA BIFURCACIÓN: ¿Es un golpe o un mantenimiento?
-                        if (rEvent.data.isStretchable)
-                        {
-                            rEvent.isHolding = true;
-                            StartHoldCue(acc, rEvent.data);
-                        }
-                        else
-                        {
-                            ResolveCue(acc, rEvent.data);
-                        }
-                    }
-                    else if (currentBeat < rEvent.data.targetBeat - rEvent.data.tolerance)
-                    {
-                        // Spamming
-                        rEvent.isCueActive = false;
-                        ResolveCue(TimingAccuracy.Empty, rEvent.data);
-                    }
-                }
-                // B) EL JUGADOR YA ESTABA MANTENIENDO, PERO CAMBIA DE POSE
-                else if (rEvent.isHolding)
-                {
-                    // Si mientras debía mantener, hace otra pose o se va a Reposo...
-                    if (action != rEvent.data.expectedPose)
-                    {
-                        rEvent.isHolding = false;
-                        DropHoldCue(rEvent.data);
-                    }
-                }
+                if (currentActiveMinigame != null) currentActiveMinigame.OnStart();
             }
-        }
-
-        // --- ENLACES AL MINIJUEGO VISUAL (Mocks por ahora) ---
-
-        private void ResolveCue(TimingAccuracy result, BeatmapEvent cueData)
-        {
-            Debug.Log($"<color=#00FF00>[HIT CUE] {cueData.expectedPose} -> {result}</color>");
-            // TODO: Llamar a OnCueSuccess / OnCueMiss
-        }
-
-        private void StartHoldCue(TimingAccuracy result, BeatmapEvent cueData)
-        {
-            Debug.Log($"<color=#00FFFF>[HOLD START] {cueData.expectedPose} iniciada con {result}. ¡Mantén por {cueData.lengthInBeats} beats!</color>");
-            // TODO: Llamar a OnCueHoldStart
-        }
-
-        private void UpdateHoldCue(float progress, BeatmapEvent cueData)
-        {
-            // Se actualiza frame a frame (progress 0.0 -> 1.0)
-            // TODO: Llamar a OnCueHoldUpdate
-        }
-
-        private void CompleteHoldCue(BeatmapEvent cueData)
-        {
-            Debug.Log($"<color=#00FFFF>[HOLD COMPLETE] ¡{cueData.expectedPose} mantenida con éxito!</color>");
-            // TODO: Llamar a OnCueHoldComplete
-        }
-
-        private void DropHoldCue(BeatmapEvent cueData)
-        {
-            Debug.Log($"<color=#FF0000>[HOLD DROP] La pose {cueData.expectedPose} se soltó antes de tiempo.</color>");
-            // TODO: Llamar a OnCueHoldDrop
+            else if (!rEvent.data.requiresInput)
+            {
+                if (currentActiveMinigame != null) currentActiveMinigame.ExecuteBlock(rEvent.data.blockID, rEvent.data.parameters);
+            }
         }
     }
 }

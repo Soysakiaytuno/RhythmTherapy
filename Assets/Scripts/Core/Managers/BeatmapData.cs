@@ -5,11 +5,10 @@ using RhythmHealth.Core.Input;
 
 namespace RhythmHealth.Data
 {
+    // REDUCIDO: Ahora solo existen Bloques de Minijuego o Cambios de Sistema
     public enum BeatmapEventType 
     { 
-        LoadMinigame, 
-        ActionCue, 
-        CustomCommand,
+        MinigameBlock, 
         ChangeBPM,
         ChangeVolume
     }
@@ -30,7 +29,7 @@ namespace RhythmHealth.Data
     {
         [Header("Tiempos del Evento")]
         public float targetBeat;
-        public float preWarningBeats;
+        public float preWarningBeats = 1f;
         
         [Header("Duración Visual (UX y Lógica)")]
         public float lengthInBeats = 0.5f;
@@ -38,15 +37,14 @@ namespace RhythmHealth.Data
         
         public BeatmapEventType type;
 
-        [Header("Configuración: Load Minigame")]
-        public GameObject minigamePrefab;
-
-        [Header("Configuración: Action Cue (Pose)")]
+        [Header("Configuración del Bloque (Minigame)")]
+        public GameObject minigamePrefab; // ¿A qué minijuego pertenece este bloque?
+        public string blockID;            // ¿Qué función específica es? (Ej: "SwitchGame" o "Action_HoldW")
+        
+        // --- Variables Automáticas (Controladas por el Minijuego) ---
+        public bool requiresInput = false;
         public PlayerAction expectedPose;
         public float tolerance = 0.3f;
-
-        [Header("Configuración: Custom Command")]
-        public string commandID;
         public List<EventParameter> parameters;
 
         [Header("Configuración: System (BPM / Volumen)")]
@@ -56,7 +54,7 @@ namespace RhythmHealth.Data
     [CreateAssetMenu(fileName = "Nivel_Nuevo", menuName = "Rhythm Health/Crear Nivel (Beatmap)")]
     public class BeatmapData : ScriptableObject
     {
-        [Header("Info Base de la Canción (Inicio)")]
+        [Header("Info Base de la Canción")]
         public string songTitle = "Nueva Canción";
         public AudioClip musicClip;
         public float bpm = 120f;

@@ -1,7 +1,10 @@
 using UnityEngine;
 using UnityEditor;
 using RhythmHealth.Data;
+using RhythmHealth.Minigames;
 using System.Collections.Generic;
+using System.Linq;
+using RhythmHealth.Core.Input;
 
 namespace RhythmHealth.EditorTools
 {
@@ -11,40 +14,66 @@ namespace RhythmHealth.EditorTools
         private SerializedObject serializedBeatmap;
         private SerializedProperty eventsProperty;
         
-        // Variables de UI generales
         private Vector2 mainScrollPos;
         private AudioClip metronomeTickClip;
 
-        // Variables de Estado de Reproducción
         private bool isPlaying = false;
+        private bool isPaused = false;
         private bool useMetronome = true;
+        private bool autoplayMode = true; 
+
         private AudioSource previewSource;
         private AudioSource tickSource;
         
+        private float playheadBeat = 0f;
+        private float lastStartedBeat = 0f;
+        
         private double dspStartTime;
-        private double nextTickTime;
         private int nextBeatToTick = 0;
         private float currentActiveBPM;
-        private double lastBpmChangeTime;
         private float accumulatedBeats;
 
-        // --- VARIABLES DE LA LÍNEA DE TIEMPO (UX) ---
         private Vector2 timelineScrollPos;
         private float timelineZoom = 1f;
         private int draggingEventIndex = -1;
-        private int resizingEventIndex = -1; // NUEVO: Para estirar bloques
+        private int resizingEventIndex = -1; 
         
-        // Opciones de Snap
+        // --- NUEVAS VARIABLES DE UI (SELECCIÓN Y FILTROS) ---
+        private List<int> selectedEvents = new List<int>();
+        private bool isDragSelecting = false;
+        private Vector2 dragSelectStartPos;
+        private Rect dragSelectRect;
+        private int isolatedEventIndex = -1; // -1 significa que no hay filtro
+        
         private readonly string[] snapOptions = { "Libre", "1/1 (Beat Entero)", "1/2 (Medio)", "1/3 (Tercillo)", "1/4 (Cuarto)", "1/8 (Octavo)" };
         private readonly float[] snapValues = { 0f, 1f, 0.5f, 1f/3f, 0.25f, 0.125f };
-        private int selectedSnapIndex = 4; // Por defecto a 1/4 de compás
-        // ---------------------------------------------------
+        private int selectedSnapIndex = 4; 
+
+        private List<GameObject> availableMinigamePrefabs = new List<GameObject>();
+        private string[] minigameNames = new string[0];
+
+        private class PreviewEvent
+        {
+            public BeatmapEvent data;
+            public bool hasFiredPreWarning = false;
+            public bool hasFiredAction = false;
+            public bool isCueActive = false;
+            public bool isHolding = false;
+
+            public int nextWarningBeatToFire = -999;
+            public float nextHoldTickToFire = -999f;
+        }
+        
+        private List<PreviewEvent> previewEvents = new List<PreviewEvent>();
+        private GameObject activePreviewGO;
+        private MinigameBase activePreviewMinigame;
+        private Dictionary<KeyCode, bool> keyStates = new Dictionary<KeyCode, bool>();
 
         [MenuItem("Window/Rhythm Health/Beatmap Editor")]
         public static void ShowWindow()
         {
             BeatmapEditorWindow window = GetWindow<BeatmapEditorWindow>("Beatmap Editor");
-            window.minSize = new Vector2(500, 700);
+            window.minSize = new Vector2(600, 700);
             window.Show();
         }
 
@@ -55,47 +84,89 @@ namespace RhythmHealth.EditorTools
                 serializedBeatmap = new SerializedObject(currentBeatmap);
                 eventsProperty = serializedBeatmap.FindProperty("events");
             }
+            RefreshMinigamePrefabs(); 
+        }
+
+        private void RefreshMinigamePrefabs()
+        {
+            availableMinigamePrefabs.Clear();
+            List<string> namesList = new List<string> { "Ninguno" };
+
+            string[] guids = AssetDatabase.FindAssets("t:Prefab");
+            foreach (string guid in guids)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+                
+                if (prefab != null && prefab.GetComponent<MinigameBase>() != null)
+                {
+                    availableMinigamePrefabs.Add(prefab);
+                    namesList.Add(prefab.name);
+                }
+            }
+            minigameNames = namesList.ToArray();
         }
 
         private void OnGUI()
         {
+            Event e = Event.current;
+            
+            // --- DETECTAR BORRADO RAPIDO CON TECLADO ---
+            if (e.type == EventType.KeyDown && (e.keyCode == KeyCode.Delete || e.keyCode == KeyCode.Backspace))
+            {
+                if (selectedEvents.Count > 0 && currentBeatmap != null && currentBeatmap.events != null)
+                {
+                    Undo.RecordObject(currentBeatmap, "Borrar Eventos");
+                    selectedEvents.Sort();
+                    selectedEvents.Reverse(); // Borrar de atrás hacia adelante para no arruinar los índices
+                    foreach (int idx in selectedEvents)
+                    {
+                        if (idx >= 0 && idx < currentBeatmap.events.Count)
+                            currentBeatmap.events.RemoveAt(idx);
+                    }
+                    selectedEvents.Clear();
+                    isolatedEventIndex = -1;
+                    EditorUtility.SetDirty(currentBeatmap);
+                    if (serializedBeatmap != null) serializedBeatmap.Update();
+                    e.Use();
+                    return; // Evita errores visuales deteniendo la renderización en este frame
+                }
+            }
+
+            if (e != null && e.isKey)
+            {
+                if (e.type == EventType.KeyDown) keyStates[e.keyCode] = true;
+                else if (e.type == EventType.KeyUp) keyStates[e.keyCode] = false;
+                
+                if (isPlaying && !autoplayMode) e.Use(); 
+            }
+
             mainScrollPos = EditorGUILayout.BeginScrollView(mainScrollPos);
 
-            GUILayout.Label("Configuración de Nivel Rítmico", EditorStyles.boldLabel);
-            EditorGUILayout.Space();
+            GUILayout.Label("Gestión de Nivel", EditorStyles.boldLabel);
+            currentBeatmap = (BeatmapData)EditorGUILayout.ObjectField("Nivel a Editar", currentBeatmap, typeof(BeatmapData), false);
 
-            EditorGUI.BeginChangeCheck();
-            BeatmapData newBeatmap = (BeatmapData)EditorGUILayout.ObjectField("Nivel a Editar", currentBeatmap, typeof(BeatmapData), false);
-            
-            if (EditorGUI.EndChangeCheck())
+            if (currentBeatmap != null)
             {
-                if (isPlaying) StopPreview(); 
-                currentBeatmap = newBeatmap;
-                if (currentBeatmap != null)
+                if (serializedBeatmap == null || serializedBeatmap.targetObject != currentBeatmap)
                 {
                     serializedBeatmap = new SerializedObject(currentBeatmap);
                     eventsProperty = serializedBeatmap.FindProperty("events");
                 }
-            }
 
-            if (currentBeatmap == null)
+                EditorGUILayout.Space();
+                DrawBeatmapSettings();
+                EditorGUILayout.Space();
+                
+                DrawPlaybackControls();
+                DrawTimelineUX();       
+                
+                DrawCustomEventsList(); 
+            }
+            else
             {
-                EditorGUILayout.HelpBox("Crea o arrastra un archivo BeatmapData para comenzar a editar.", MessageType.Info);
-                EditorGUILayout.EndScrollView();
-                return;
+                EditorGUILayout.HelpBox("Asigna o crea un archivo BeatmapData para empezar a editar.", MessageType.Info);
             }
-
-            EditorGUILayout.Space();
-            DrawBeatmapSettings();
-            
-            EditorGUILayout.Space();
-            DrawPlaybackControls();
-            
-            EditorGUILayout.Space();
-            DrawTimelineUX(); 
-            
-            EditorGUILayout.Space();
-            DrawCustomEventsList(); // NUEVO INSPECTOR CONDICIONAL
 
             EditorGUILayout.EndScrollView();
         }
@@ -112,17 +183,50 @@ namespace RhythmHealth.EditorTools
 
         private void DrawPlaybackControls()
         {
-            GUILayout.Label("Controles Principales", EditorStyles.boldLabel);
-            
+            GUILayout.Label("Controles de Reproducción y Búsqueda", EditorStyles.boldLabel);
             metronomeTickClip = (AudioClip)EditorGUILayout.ObjectField("Sonido Metrónomo", metronomeTickClip, typeof(AudioClip), false);
-            useMetronome = EditorGUILayout.Toggle("Activar Metrónomo", useMetronome);
-
+            
             GUILayout.BeginHorizontal();
-            GUI.enabled = !isPlaying && currentBeatmap.musicClip != null; 
-            if (GUILayout.Button("▶ Reproducir (Test)", GUILayout.Height(30))) StartPreview();
+            useMetronome = EditorGUILayout.Toggle("Activar Metrónomo", useMetronome, GUILayout.Width(200));
+            autoplayMode = EditorGUILayout.Toggle("Modo Autoplay (IA Perfecta)", autoplayMode);
+            GUILayout.EndHorizontal();
+
+            if (!autoplayMode && isPlaying)
+            {
+                EditorGUILayout.HelpBox("MODO JUGABLE ACTIVO: Haz clic en esta ventana para enfocarla.\n[ESPACIO] = Pose W  |  [T] = Pose T  |  [Y] = Pose Y", MessageType.Warning);
+            }
+
+            GUILayout.Space(10);
+            GUILayout.BeginHorizontal();
+            
+            GUI.backgroundColor = isPlaying ? Color.green : Color.white;
+            if (GUILayout.Button("▶ Play", GUILayout.Height(30))) 
+            {
+                if (!isPlaying) {
+                    lastStartedBeat = playheadBeat;
+                    StartPreviewFrom(playheadBeat);
+                }
+            }
+            GUI.backgroundColor = Color.white;
+
             GUI.enabled = isPlaying; 
-            if (GUILayout.Button("⏹ Detener", GUILayout.Height(30))) StopPreview();
+            GUI.backgroundColor = isPaused ? Color.yellow : Color.white;
+            if (GUILayout.Button("⏸ Pausa", GUILayout.Height(30))) 
+            {
+                if (isPlaying) PausePreview();
+            }
+            GUI.backgroundColor = Color.white;
             GUI.enabled = true; 
+
+            GUI.enabled = isPlaying || isPaused || playheadBeat != 0f; 
+            if (GUILayout.Button("⏹ Stop (Volver)", GUILayout.Height(30))) 
+            {
+                StopPreview();
+                playheadBeat = lastStartedBeat; 
+                Repaint();
+            }
+            GUI.enabled = true; 
+            
             GUILayout.EndHorizontal();
         }
 
@@ -131,20 +235,18 @@ namespace RhythmHealth.EditorTools
             if (currentBeatmap.musicClip == null || currentBeatmap.bpm <= 0) return;
 
             EditorGUILayout.Space();
-            
             GUILayout.BeginHorizontal();
             GUILayout.Label("Línea de Tiempo Interactiva", EditorStyles.boldLabel);
             selectedSnapIndex = EditorGUILayout.Popup("Snap (Rejilla):", selectedSnapIndex, snapOptions, GUILayout.Width(250));
             GUILayout.EndHorizontal();
             
-            EditorGUILayout.HelpBox("CONTROLES: [CTRL + Rueda Ratón] = Zoom | [Arrastrar Cajas] = Mover | [Arrastrar Borde Derecho] = Estirar", MessageType.Info);
+            EditorGUILayout.HelpBox("CONTROLES: [Arrastrar Caja] Multi-selección | [Suprimir] Borrar | [Clic Derecho] Aislar Propiedades", MessageType.Info);
 
             float offsetSeconds = currentBeatmap.firstBeatOffset / 1000f;
             float secPerBeat = 60f / currentBeatmap.bpm;
             float totalBeats = (currentBeatmap.musicClip.length - offsetSeconds) / secPerBeat;
             
             Rect viewRect = EditorGUILayout.GetControlRect(false, 120f, GUILayout.ExpandWidth(true));
-            
             Event e = Event.current;
             if (viewRect.Contains(e.mousePosition) && e.type == EventType.ScrollWheel && e.control)
             {
@@ -153,38 +255,29 @@ namespace RhythmHealth.EditorTools
                 e.Use();
             }
 
-            float visibleBeatsAtZoom1 = 20f;
-            float basePixelsPerBeat = viewRect.width / visibleBeatsAtZoom1;
-            
+            float basePixelsPerBeat = viewRect.width / 20f;
             float contentWidth = Mathf.Max(viewRect.width, basePixelsPerBeat * totalBeats * timelineZoom);
             Rect contentRect = new Rect(0, 0, contentWidth, viewRect.height - 20f);
 
             timelineScrollPos = GUI.BeginScrollView(viewRect, timelineScrollPos, contentRect);
-
             EditorGUI.DrawRect(new Rect(0, 0, contentWidth, contentRect.height), new Color(0.12f, 0.12f, 0.12f));
 
-            // Regla de Beats
+            Rect rulerRect = new Rect(0, 0, contentWidth, 20f);
+            EditorGUI.DrawRect(rulerRect, new Color(0.18f, 0.18f, 0.18f));
+
             float pixelsPerBeat = contentWidth / totalBeats;
             for (int i = 0; i <= totalBeats; i++)
             {
                 float xPos = i * pixelsPerBeat;
-                EditorGUI.DrawRect(new Rect(xPos, 0, 1, contentRect.height), new Color(1f, 1f, 1f, 0.25f));
+                EditorGUI.DrawRect(new Rect(xPos, 20, 1, contentRect.height - 20), new Color(1f, 1f, 1f, 0.15f)); 
+                EditorGUI.DrawRect(new Rect(xPos, 15, 1, 5), Color.white); 
                 GUI.Label(new Rect(xPos + 3, 2, 40, 15), i.ToString(), EditorStyles.miniLabel);
                 
-                if (i < totalBeats)
-                {
-                    if (pixelsPerBeat > 25f) EditorGUI.DrawRect(new Rect(xPos + (pixelsPerBeat/2), 15, 1, contentRect.height - 15), new Color(1f, 1f, 1f, 0.1f));
-                    if (pixelsPerBeat > 60f) 
-                    {
-                        EditorGUI.DrawRect(new Rect(xPos + (pixelsPerBeat * 0.25f), 25, 1, contentRect.height - 25), new Color(1f, 1f, 1f, 0.05f));
-                        EditorGUI.DrawRect(new Rect(xPos + (pixelsPerBeat * 0.75f), 25, 1, contentRect.height - 25), new Color(1f, 1f, 1f, 0.05f));
-                    }
-                }
+                if (i < totalBeats && pixelsPerBeat > 25f) 
+                    EditorGUI.DrawRect(new Rect(xPos + (pixelsPerBeat/2), 20, 1, contentRect.height - 20), new Color(1f, 1f, 1f, 0.05f));
             }
 
-            // DIBUJAR EVENTOS
             List<Rect> drawnRects = new List<Rect>();
-            
             if (currentBeatmap.events != null)
             {
                 for (int i = 0; i < currentBeatmap.events.Count; i++)
@@ -194,60 +287,30 @@ namespace RhythmHealth.EditorTools
                     
                     if (normalizedPos >= 0 && normalizedPos <= 1f)
                     {
-                        // 1. FORZAR TAMAÑOS (Los bloques fijos miden exactamente 0.5 beats)
-                        bool isFixedSize = (ev.type == BeatmapEventType.LoadMinigame || ev.type == BeatmapEventType.ChangeBPM || ev.type == BeatmapEventType.ChangeVolume);
+                        bool isFixedSize = !ev.isStretchable;
                         float eventLengthInBeats = isFixedSize ? 0.5f : ev.lengthInBeats;
                         
-                        if (isFixedSize) {
-                            ev.lengthInBeats = 0.5f; // Forzar en datos
-                            ev.isStretchable = false;
-                        }
-
-                        // 2. CALCULAR ANCHO DINÁMICO
                         float ex = normalizedPos * contentWidth;
-                        float boxWidth = (eventLengthInBeats / totalBeats) * contentWidth;
-                        boxWidth = Mathf.Max(boxWidth, 10f); // Mínimo de 10px para que se pueda clickear
-                        float boxHeight = 20f;
-                        float ey = contentRect.height - boxHeight - 5f; 
-                        
-                        Rect evRect = new Rect(ex, ey, boxWidth, boxHeight);
+                        float boxWidth = Mathf.Max((eventLengthInBeats / totalBeats) * contentWidth, 10f);
+                        Rect evRect = new Rect(ex, contentRect.height - 25f, boxWidth, 20f);
 
-                        // ALGORITMO STACKING
-                        bool overlaps = true;
-                        int safetyGuard = 0;
-                        while (overlaps && safetyGuard < 10)
-                        {
-                            overlaps = false;
-                            foreach (var dr in drawnRects)
-                            {
-                                if (dr.Overlaps(evRect))
-                                {
-                                    evRect.y -= (boxHeight + 2f); 
-                                    overlaps = true;
-                                    break;
-                                }
-                            }
-                            safetyGuard++;
-                        }
-                        
+                        int safety = 0;
+                        while (drawnRects.Any(r => r.Overlaps(evRect)) && safety < 10) { evRect.y -= 22f; safety++; }
                         drawnRects.Add(evRect);
 
                         Color evColor = Color.white;
-                        switch (ev.type)
-                        {
-                            case BeatmapEventType.LoadMinigame: evColor = Color.cyan; break;
-                            case BeatmapEventType.ActionCue: evColor = Color.green; break;
-                            case BeatmapEventType.CustomCommand: evColor = Color.yellow; break;
-                            case BeatmapEventType.ChangeBPM: evColor = Color.magenta; break;
-                            case BeatmapEventType.ChangeVolume: evColor = new Color(1f, 0.5f, 0f); break;
-                        }
+                        if (ev.type == BeatmapEventType.MinigameBlock) evColor = (ev.blockID == "SwitchGame") ? Color.cyan : Color.green;
+                        else if (ev.type == BeatmapEventType.ChangeBPM) evColor = Color.magenta;
+                        else if (ev.type == BeatmapEventType.ChangeVolume) evColor = new Color(1f, 0.5f, 0f);
 
                         if (draggingEventIndex == i || resizingEventIndex == i) evColor = Color.white; 
 
-                        // Dibujar Caja
+                        // Resaltado de multi-selección
+                        if (selectedEvents.Contains(i)) {
+                            EditorGUI.DrawRect(new Rect(evRect.x - 2, evRect.y - 2, evRect.width + 4, evRect.height + 4), Color.yellow);
+                        }
+
                         EditorGUI.DrawRect(evRect, evColor);
-                        
-                        // Dibujar "Handle" de estiramiento en el borde derecho
                         if (ev.isStretchable)
                         {
                             Rect handleRect = new Rect(evRect.xMax - 5f, evRect.y, 5f, evRect.height);
@@ -255,338 +318,727 @@ namespace RhythmHealth.EditorTools
                             EditorGUIUtility.AddCursorRect(handleRect, MouseCursor.ResizeHorizontal);
                         }
                     }
-                    else
-                    {
-                        drawnRects.Add(new Rect(-100, -100, 0, 0)); 
-                    }
+                    else { drawnRects.Add(new Rect(-100, -100, 0, 0)); }
                 }
             }
 
-            // LÓGICA DE RATÓN (DRAG Y RESIZE)
+            // Dibujar la caja de selección si estamos arrastrando en vacío
+            if (isDragSelecting)
+            {
+                EditorGUI.DrawRect(dragSelectRect, new Color(0.2f, 0.6f, 1f, 0.3f));
+            }
+
             int controlID = GUIUtility.GetControlID(FocusType.Passive);
+            
+            // Buscar (Scrubbing) en la regla superior
+            if ((e.type == EventType.MouseDown || e.type == EventType.MouseDrag) && e.button == 0 && rulerRect.Contains(e.mousePosition))
+            {
+                float clickedBeat = (e.mousePosition.x / contentWidth) * totalBeats;
+                float snapVal = snapValues[selectedSnapIndex];
+                if (snapVal > 0f) clickedBeat = Mathf.Round(clickedBeat / snapVal) * snapVal;
+                
+                playheadBeat = Mathf.Clamp(clickedBeat, 0f, totalBeats);
+                
+                if (isPlaying && e.type == EventType.MouseDown) StartPreviewFrom(playheadBeat); 
+                
+                GUIUtility.hotControl = controlID;
+                e.Use();
+            }
+            
             switch (e.type)
             {
                 case EventType.MouseDown:
-                    if (e.button == 0 && contentRect.Contains(e.mousePosition))
+                    if (contentRect.Contains(e.mousePosition) && !rulerRect.Contains(e.mousePosition))
                     {
-                        for (int i = drawnRects.Count - 1; i >= 0; i--)
+                        // Clic Derecho = Aislar (Filtro)
+                        if (e.button == 1)
                         {
-                            // 1ro: Chequear si clickeamos el borde derecho (Resize)
-                            var ev = currentBeatmap.events[i];
-                            if (ev.isStretchable)
+                            for (int i = drawnRects.Count - 1; i >= 0; i--)
                             {
-                                // Hacemos el área de clic de resize un poco más grande (10px) para facilitar agarrarlo
-                                Rect clickHandle = new Rect(drawnRects[i].xMax - 10f, drawnRects[i].y, 10f, 20f);
-                                if (clickHandle.Contains(e.mousePosition))
+                                if (drawnRects[i].Contains(e.mousePosition))
                                 {
-                                    resizingEventIndex = i;
-                                    GUIUtility.hotControl = controlID;
+                                    if (isolatedEventIndex == i) isolatedEventIndex = -1; // Quitar filtro
+                                    else isolatedEventIndex = i; // Aislar
                                     e.Use();
                                     break;
                                 }
                             }
-
-                            // 2do: Si no fue resize, chequear si clickeamos el cuerpo (Drag)
-                            if (drawnRects[i].Contains(e.mousePosition))
+                        }
+                        // Clic Izquierdo = Mover / Seleccionar
+                        else if (e.button == 0) 
+                        {
+                            bool clickedOnEvent = false;
+                            for (int i = drawnRects.Count - 1; i >= 0; i--)
                             {
-                                draggingEventIndex = i;
+                                var ev = currentBeatmap.events[i];
+                                if (ev.isStretchable && new Rect(drawnRects[i].xMax - 10f, drawnRects[i].y, 10f, 20f).Contains(e.mousePosition))
+                                {
+                                    resizingEventIndex = i; GUIUtility.hotControl = controlID; e.Use(); clickedOnEvent = true; break;
+                                }
+                                if (drawnRects[i].Contains(e.mousePosition))
+                                {
+                                    draggingEventIndex = i;
+                                    // Si no estaba seleccionado, limpiar y seleccionar este
+                                    if (!selectedEvents.Contains(i)) {
+                                        if (!e.shift && !e.control) selectedEvents.Clear();
+                                        selectedEvents.Add(i);
+                                    }
+                                    GUIUtility.hotControl = controlID; e.Use(); clickedOnEvent = true; break;
+                                }
+                            }
+
+                            // Si hicimos clic en el vacío, iniciar cuadro de selección
+                            if (!clickedOnEvent)
+                            {
+                                if (!e.shift && !e.control) selectedEvents.Clear();
+                                isDragSelecting = true;
+                                dragSelectStartPos = e.mousePosition;
+                                dragSelectRect = new Rect(dragSelectStartPos, Vector2.zero);
                                 GUIUtility.hotControl = controlID;
                                 e.Use();
-                                break;
                             }
                         }
                     }
                     break;
-                    
                 case EventType.MouseDrag:
-                    // LOGICA DE ESTIRAMIENTO (RESIZE)
-                    if (GUIUtility.hotControl == controlID && resizingEventIndex != -1)
+                    if (isDragSelecting && GUIUtility.hotControl == controlID)
                     {
-                        Undo.RecordObject(currentBeatmap, "Resize Event");
-                        
-                        var ev = currentBeatmap.events[resizingEventIndex];
-                        float rightEdgeBeat = (e.mousePosition.x / contentWidth) * totalBeats;
-                        
-                        float snapVal = snapValues[selectedSnapIndex];
-                        if (snapVal > 0f) rightEdgeBeat = Mathf.Round(rightEdgeBeat / snapVal) * snapVal;
-                        
-                        float newLength = rightEdgeBeat - ev.targetBeat;
-                        // Mínimo de longitud es el snap actual o 0.1 si estamos libres
-                        ev.lengthInBeats = Mathf.Max(snapVal > 0f ? snapVal : 0.1f, newLength); 
-                        
-                        EditorUtility.SetDirty(currentBeatmap);
+                        dragSelectRect = new Rect(
+                            Mathf.Min(dragSelectStartPos.x, e.mousePosition.x),
+                            Mathf.Min(dragSelectStartPos.y, e.mousePosition.y),
+                            Mathf.Abs(e.mousePosition.x - dragSelectStartPos.x),
+                            Mathf.Abs(e.mousePosition.y - dragSelectStartPos.y)
+                        );
                         Repaint();
                         e.Use();
                     }
-                    // LOGICA DE MOVER (DRAG)
+                    else if (GUIUtility.hotControl == controlID && resizingEventIndex != -1)
+                    {
+                        Undo.RecordObject(currentBeatmap, "Resize Event");
+                        float snapVal = snapValues[selectedSnapIndex];
+                        float rightEdgeBeat = (e.mousePosition.x / contentWidth) * totalBeats;
+                        if (snapVal > 0f) rightEdgeBeat = Mathf.Round(rightEdgeBeat / snapVal) * snapVal;
+                        currentBeatmap.events[resizingEventIndex].lengthInBeats = Mathf.Max(snapVal > 0f ? snapVal : 0.1f, rightEdgeBeat - currentBeatmap.events[resizingEventIndex].targetBeat); 
+                        EditorUtility.SetDirty(currentBeatmap); Repaint(); e.Use();
+                    }
                     else if (GUIUtility.hotControl == controlID && draggingEventIndex != -1)
                     {
-                        Undo.RecordObject(currentBeatmap, "Mover Evento");
-                        
-                        float newBeat = (e.mousePosition.x / contentWidth) * totalBeats;
-                        
+                        Undo.RecordObject(currentBeatmap, "Move Event");
                         float snapVal = snapValues[selectedSnapIndex];
+                        float newBeat = (e.mousePosition.x / contentWidth) * totalBeats;
                         if (snapVal > 0f) newBeat = Mathf.Round(newBeat / snapVal) * snapVal;
                         
-                        currentBeatmap.events[draggingEventIndex].targetBeat = Mathf.Max(0, newBeat);
-                        EditorUtility.SetDirty(currentBeatmap);
-                        
-                        Repaint();
+                        // Movemos todos los seleccionados en bloque
+                        float deltaBeat = newBeat - currentBeatmap.events[draggingEventIndex].targetBeat;
+                        if (deltaBeat != 0f)
+                        {
+                            bool canMoveAll = true;
+                            foreach(int idx in selectedEvents) {
+                                if (currentBeatmap.events[idx].targetBeat + deltaBeat < 0) { canMoveAll = false; break; }
+                            }
+
+                            if (canMoveAll) {
+                                foreach(int idx in selectedEvents) {
+                                    currentBeatmap.events[idx].targetBeat += deltaBeat;
+                                }
+                                EditorUtility.SetDirty(currentBeatmap); Repaint();
+                            }
+                        }
                         e.Use();
                     }
                     break;
-                    
                 case EventType.MouseUp:
                     if (GUIUtility.hotControl == controlID)
                     {
-                        draggingEventIndex = -1;
-                        resizingEventIndex = -1;
-                        GUIUtility.hotControl = 0;
-                        
-                        currentBeatmap.events.Sort((a, b) => a.targetBeat.CompareTo(b.targetBeat));
-                        EditorUtility.SetDirty(currentBeatmap);
-                        
-                        Repaint();
-                        e.Use();
+                        if (isDragSelecting)
+                        {
+                            for (int i = 0; i < drawnRects.Count; i++)
+                            {
+                                if (dragSelectRect.Overlaps(drawnRects[i]))
+                                {
+                                    if (!selectedEvents.Contains(i)) selectedEvents.Add(i);
+                                }
+                            }
+                            isDragSelecting = false;
+                        }
+                        else
+                        {
+                            // Al soltar el arrastre, re-ordenamos la lista pero conservamos la selección correcta
+                            List<BeatmapEvent> selectedRefs = selectedEvents.Select(idx => currentBeatmap.events[idx]).ToList();
+                            BeatmapEvent isolatedRef = isolatedEventIndex != -1 ? currentBeatmap.events[isolatedEventIndex] : null;
+
+                            currentBeatmap.events.Sort((a, b) => a.targetBeat.CompareTo(b.targetBeat));
+                            
+                            selectedEvents.Clear();
+                            for (int i = 0; i < currentBeatmap.events.Count; i++) {
+                                if (selectedRefs.Contains(currentBeatmap.events[i])) selectedEvents.Add(i);
+                                if (isolatedRef != null && currentBeatmap.events[i] == isolatedRef) isolatedEventIndex = i;
+                            }
+                        }
+
+                        draggingEventIndex = -1; resizingEventIndex = -1; GUIUtility.hotControl = 0;
+                        EditorUtility.SetDirty(currentBeatmap); Repaint(); e.Use();
                     }
                     break;
             }
 
-            if (isPlaying)
+            float playheadPos = playheadBeat / totalBeats;
+            if (playheadPos >= 0 && playheadPos <= 1f) 
             {
-                float currentBeat = CalculateCurrentBeat(AudioSettings.dspTime);
-                float playheadPos = currentBeat / totalBeats;
+                float px = playheadPos * contentWidth;
+                EditorGUI.DrawRect(new Rect(px, 0, 2f, contentRect.height), Color.red); 
                 
-                if (playheadPos >= 0 && playheadPos <= 1f)
-                {
-                    float hx = playheadPos * contentWidth;
-                    EditorGUI.DrawRect(new Rect(hx, 0, 2f, contentRect.height), Color.red);
-                }
-                
-                GUILayout.Label($"Beat Actual: {Mathf.Max(0, currentBeat):F2} | BPM Actual: {currentActiveBPM}", EditorStyles.boldLabel);
-                Repaint(); 
+                Vector3[] triangle = new Vector3[] { new Vector3(px - 6, 0, 0), new Vector3(px + 6, 0, 0), new Vector3(px, 12, 0) };
+                Handles.color = Color.red;
+                Handles.DrawAAConvexPolygon(triangle);
             }
-
+            
             GUI.EndScrollView();
         }
 
-        // =====================================================================
-        // MAGIA UX: INSPECTOR CONDICIONAL
-        // =====================================================================
         private void DrawCustomEventsList()
         {
             if (serializedBeatmap == null || eventsProperty == null) return;
 
             EditorGUILayout.Space();
-            GUILayout.Label("Coreografía (Lista de Configuración)", EditorStyles.boldLabel);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Coreografía (Eventos del Nivel)", EditorStyles.boldLabel);
+            if (GUILayout.Button("↻ Recargar Minijuegos", GUILayout.Width(150))) RefreshMinigamePrefabs();
+            GUILayout.EndHorizontal();
             
             GUILayout.BeginHorizontal();
-            GUILayout.Label("<color=#00FFFF>■ Minijuego</color>", new GUIStyle(GUI.skin.label) { richText = true });
-            GUILayout.Label("<color=#00FF00>■ Pose (Cue)</color>", new GUIStyle(GUI.skin.label) { richText = true });
-            GUILayout.Label("<color=#FFFF00>■ Comando</color>", new GUIStyle(GUI.skin.label) { richText = true });
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("<color=#FF00FF>■ Cambio BPM</color>", new GUIStyle(GUI.skin.label) { richText = true });
-            GUILayout.Label("<color=#FF8000>■ Cambio Volumen</color>", new GUIStyle(GUI.skin.label) { richText = true });
+            GUILayout.Label("<color=#00FFFF>■ Switch Game</color>", new GUIStyle(GUI.skin.label) { richText = true });
+            GUILayout.Label("<color=#00FF00>■ Action Block</color>", new GUIStyle(GUI.skin.label) { richText = true });
+            GUILayout.Label("<color=#FF00FF>■ Sys BPM</color>", new GUIStyle(GUI.skin.label) { richText = true });
             GUILayout.EndHorizontal();
 
             EditorGUILayout.Space();
-
             serializedBeatmap.Update();
 
-            // Botón Gigante de Añadir Evento
             if (GUILayout.Button("➕ Añadir Nuevo Evento", GUILayout.Height(30)))
             {
                 eventsProperty.arraySize++;
                 var newEv = eventsProperty.GetArrayElementAtIndex(eventsProperty.arraySize - 1);
-                newEv.FindPropertyRelative("targetBeat").floatValue = 0f;
+                newEv.FindPropertyRelative("targetBeat").floatValue = playheadBeat; 
                 newEv.FindPropertyRelative("lengthInBeats").floatValue = 0.5f;
-                newEv.FindPropertyRelative("isStretchable").boolValue = false;
-                
-                // Ordenar automáticamente
+                newEv.FindPropertyRelative("type").enumValueIndex = (int)BeatmapEventType.MinigameBlock;
                 serializedBeatmap.ApplyModifiedProperties();
                 currentBeatmap.events.Sort((a, b) => a.targetBeat.CompareTo(b.targetBeat));
                 serializedBeatmap.Update();
+                
+                isolatedEventIndex = -1; // Quitamos el filtro para poder ver el nuevo evento
             }
 
             EditorGUILayout.Space();
 
-            // DIBUJO CONDICIONAL DEL INSPECTOR
-            for (int i = 0; i < eventsProperty.arraySize; i++)
+            // --- MAGIA UI: LÓGICA DE AISLAMIENTO (FILTRO) ---
+            if (isolatedEventIndex != -1 && isolatedEventIndex < eventsProperty.arraySize)
+            {
+                EditorGUILayout.BeginVertical("helpbox");
+                EditorGUILayout.BeginHorizontal();
+                GUILayout.Label($"🔍 Mostrando Bloque Aislado (Doble Clic / Clic Derecho para salir)", EditorStyles.boldLabel);
+                if (GUILayout.Button("❌ Quitar Filtro", GUILayout.Width(120))) {
+                    isolatedEventIndex = -1;
+                }
+                EditorGUILayout.EndHorizontal();
+                EditorGUILayout.EndVertical();
+                EditorGUILayout.Space();
+            }
+            else if (isolatedEventIndex >= eventsProperty.arraySize) 
+            {
+                isolatedEventIndex = -1; // Seguro anti-bugs
+            }
+
+            int startIndex = isolatedEventIndex != -1 ? isolatedEventIndex : 0;
+            int endIndex = isolatedEventIndex != -1 ? isolatedEventIndex + 1 : eventsProperty.arraySize;
+
+            for (int i = startIndex; i < endIndex; i++)
             {
                 SerializedProperty evProp = eventsProperty.GetArrayElementAtIndex(i);
                 SerializedProperty targetBeatProp = evProp.FindPropertyRelative("targetBeat");
                 SerializedProperty typeProp = evProp.FindPropertyRelative("type");
 
-                string evName = typeProp.enumDisplayNames[typeProp.enumValueIndex];
+                int safeEnumIndex = Mathf.Clamp(typeProp.enumValueIndex, 0, typeProp.enumDisplayNames.Length - 1);
+                if (typeProp.enumValueIndex != safeEnumIndex) typeProp.enumValueIndex = safeEnumIndex; 
                 
-                // Diseño de "Caja" o Foldout personalizado
+                string evName = typeProp.enumDisplayNames[safeEnumIndex];
+
+                if (typeProp.enumValueIndex == (int)BeatmapEventType.MinigameBlock)
+                {
+                    string bid = evProp.FindPropertyRelative("blockID").stringValue;
+                    evName = string.IsNullOrEmpty(bid) ? "Bloque Vacío" : bid;
+                }
+                
                 Rect rect = EditorGUILayout.GetControlRect();
                 evProp.isExpanded = EditorGUI.Foldout(new Rect(rect.x, rect.y, rect.width - 60, rect.height), evProp.isExpanded, $"[{targetBeatProp.floatValue:F2}] {evName}", true);
                 
-                // Botón rojo de Borrar junto al nombre
                 GUI.backgroundColor = new Color(0.9f, 0.3f, 0.3f);
                 if (GUI.Button(new Rect(rect.xMax - 55, rect.y, 55, rect.height), "Borrar"))
                 {
-                    eventsProperty.DeleteArrayElementAtIndex(i);
-                    i--; // Evitar salto de índice
-                    GUI.backgroundColor = Color.white;
+                    eventsProperty.DeleteArrayElementAtIndex(i); 
+                    if (isolatedEventIndex == i) isolatedEventIndex = -1;
+                    if (isolatedEventIndex > i) isolatedEventIndex--; 
+                    i--; 
+                    GUI.backgroundColor = Color.white; 
                     continue;
                 }
                 GUI.backgroundColor = Color.white;
 
-                // Solo si lo desplegamos (Flecha abajo), mostramos variables condicionales
                 if (evProp.isExpanded)
                 {
                     EditorGUI.indentLevel++;
-                    
                     EditorGUILayout.PropertyField(targetBeatProp, new GUIContent("Start Beat"));
                     EditorGUILayout.PropertyField(typeProp, new GUIContent("Tipo de Evento"));
                     
                     BeatmapEventType evType = (BeatmapEventType)typeProp.enumValueIndex;
-                    
                     EditorGUILayout.Space(5);
                     
-                    // --- REGLAS CONDICIONALES DE UX ---
-                    
-                    if (evType == BeatmapEventType.LoadMinigame) 
+                    if (evType == BeatmapEventType.MinigameBlock) 
                     {
-                        EditorGUILayout.PropertyField(evProp.FindPropertyRelative("minigamePrefab"), new GUIContent("Prefab 3D/2D"));
-                        EditorGUILayout.PropertyField(evProp.FindPropertyRelative("preWarningBeats"), new GUIContent("Beats de Pre-carga"));
-                    }
-                    else if (evType == BeatmapEventType.ActionCue) 
-                    {
-                        EditorGUILayout.PropertyField(evProp.FindPropertyRelative("expectedPose"), new GUIContent("Pose Esperada"));
-                        EditorGUILayout.PropertyField(evProp.FindPropertyRelative("tolerance"), new GUIContent("Margen Error (+/- Beats)"));
-                        EditorGUILayout.PropertyField(evProp.FindPropertyRelative("preWarningBeats"), new GUIContent("Aviso Previo (Beats)"));
-                        
-                        EditorGUILayout.PropertyField(evProp.FindPropertyRelative("isStretchable"), new GUIContent("¿Permitir Estirar?"));
-                        if (evProp.FindPropertyRelative("isStretchable").boolValue)
+                        SerializedProperty prefabProp = evProp.FindPropertyRelative("minigamePrefab");
+                        int currentIndex = (prefabProp.objectReferenceValue != null) ? availableMinigamePrefabs.IndexOf((GameObject)prefabProp.objectReferenceValue) + 1 : 0;
+
+                        int newIndex = EditorGUILayout.Popup("1. Seleccionar Minijuego", currentIndex, minigameNames);
+                        if (newIndex != currentIndex)
                         {
-                            EditorGUILayout.PropertyField(evProp.FindPropertyRelative("lengthInBeats"), new GUIContent("Duración de la Pose (Beats)"));
+                            prefabProp.objectReferenceValue = (newIndex == 0) ? null : availableMinigamePrefabs[newIndex - 1];
+                            evProp.FindPropertyRelative("blockID").stringValue = ""; 
                         }
-                    }
-                    else if (evType == BeatmapEventType.CustomCommand) 
-                    {
-                        EditorGUILayout.PropertyField(evProp.FindPropertyRelative("commandID"), new GUIContent("ID del Comando"));
-                        EditorGUILayout.PropertyField(evProp.FindPropertyRelative("parameters"), new GUIContent("Parámetros Extras"));
                         
-                        EditorGUILayout.PropertyField(evProp.FindPropertyRelative("isStretchable"), new GUIContent("¿Permitir Estirar?"));
-                        if (evProp.FindPropertyRelative("isStretchable").boolValue)
+                        if (prefabProp.objectReferenceValue != null)
                         {
-                            EditorGUILayout.PropertyField(evProp.FindPropertyRelative("lengthInBeats"), new GUIContent("Duración del Comando"));
+                            MinigameBase mg = ((GameObject)prefabProp.objectReferenceValue).GetComponent<MinigameBase>();
+                            if (mg != null) 
+                            {
+                                List<MinigameBlockDef> blocks = mg.GetAvailableBlocks();
+                                
+                                if (blocks != null && blocks.Count > 0)
+                                {
+                                    SerializedProperty blockIDProp = evProp.FindPropertyRelative("blockID");
+                                    List<string> blockDisplayNames = blocks.Select(b => b.displayName).ToList();
+                                    int currentBlockIdx = Mathf.Max(0, blocks.FindIndex(b => b.blockID == blockIDProp.stringValue));
+                                    
+                                    int newBlockIdx = EditorGUILayout.Popup("2. Bloque a Ejecutar", currentBlockIdx, blockDisplayNames.ToArray());
+                                    MinigameBlockDef selectedBlock = blocks[newBlockIdx];
+                                    
+                                    blockIDProp.stringValue = selectedBlock.blockID;
+                                    evProp.FindPropertyRelative("isStretchable").boolValue = selectedBlock.hasDuration;
+                                    evProp.FindPropertyRelative("requiresInput").boolValue = selectedBlock.demandsInput;
+
+                                    EditorGUILayout.Space();
+                                    
+                                    if (selectedBlock.hasDuration)
+                                        EditorGUILayout.PropertyField(evProp.FindPropertyRelative("lengthInBeats"), new GUIContent("Duración (Beats)"));
+                                    
+                                    if (selectedBlock.demandsInput)
+                                    {
+                                        EditorGUILayout.PropertyField(evProp.FindPropertyRelative("preWarningBeats"), new GUIContent("Aviso Previo (Beats)"));
+                                        EditorGUILayout.PropertyField(evProp.FindPropertyRelative("tolerance"), new GUIContent("Tolerancia de Error (+/-)"));
+                                        
+                                        if (selectedBlock.forcedPose != PlayerAction.Reposo)
+                                        {
+                                            evProp.FindPropertyRelative("expectedPose").enumValueIndex = (int)selectedBlock.forcedPose;
+                                            GUILayout.Label($"Pose Forzada por Bloque: {selectedBlock.forcedPose}", EditorStyles.helpBox);
+                                        }
+                                        else
+                                            EditorGUILayout.PropertyField(evProp.FindPropertyRelative("expectedPose"), new GUIContent("Pose a Realizar"));
+                                    }
+
+                                    SerializedProperty paramsProp = evProp.FindPropertyRelative("parameters");
+                                    if (selectedBlock.expectedParameters != null && selectedBlock.expectedParameters.Count > 0)
+                                    {
+                                        EditorGUILayout.Space();
+                                        EditorGUILayout.LabelField("▼ Variables Únicas del Bloque", EditorStyles.boldLabel);
+                                        EditorGUI.indentLevel++;
+
+                                        if (paramsProp.arraySize != selectedBlock.expectedParameters.Count)
+                                            paramsProp.arraySize = selectedBlock.expectedParameters.Count;
+
+                                        for (int p = 0; p < selectedBlock.expectedParameters.Count; p++)
+                                        {
+                                            var expParam = selectedBlock.expectedParameters[p];
+                                            SerializedProperty paramItem = paramsProp.GetArrayElementAtIndex(p);
+
+                                            paramItem.FindPropertyRelative("key").stringValue = expParam.key;
+
+                                            if (expParam.type == BlockParamDef.Type.Int)
+                                            {
+                                                SerializedProperty valProp = paramItem.FindPropertyRelative("intValue");
+                                                valProp.intValue = EditorGUILayout.IntField(expParam.name, valProp.intValue);
+                                            }
+                                            else if (expParam.type == BlockParamDef.Type.Float)
+                                            {
+                                                SerializedProperty valProp = paramItem.FindPropertyRelative("floatValue");
+                                                valProp.floatValue = EditorGUILayout.FloatField(expParam.name, valProp.floatValue);
+                                            }
+                                            else if (expParam.type == BlockParamDef.Type.String)
+                                            {
+                                                SerializedProperty valProp = paramItem.FindPropertyRelative("stringValue");
+                                                valProp.stringValue = EditorGUILayout.TextField(expParam.name, valProp.stringValue);
+                                            }
+                                        }
+                                        EditorGUI.indentLevel--;
+                                    }
+                                    else
+                                    {
+                                        paramsProp.arraySize = 0; 
+                                    }
+                                }
+                            }
                         }
                     }
                     else if (evType == BeatmapEventType.ChangeBPM || evType == BeatmapEventType.ChangeVolume) 
                     {
                         string labelStr = (evType == BeatmapEventType.ChangeBPM) ? "Nuevo BPM (Ej: 140)" : "Nuevo Volumen (0 a 1)";
                         EditorGUILayout.PropertyField(evProp.FindPropertyRelative("systemTargetValue"), new GUIContent(labelStr));
-                        EditorGUILayout.HelpBox("Este bloque tiene duración visual fija de 0.5", MessageType.None);
+                        evProp.FindPropertyRelative("isStretchable").boolValue = false;
                     }
 
                     EditorGUILayout.Space(10);
                     EditorGUI.indentLevel--;
                 }
             }
-
             serializedBeatmap.ApplyModifiedProperties();
         }
 
-        private float CalculateCurrentBeat(double dspTime)
+        private float CalculateCurrentBeat() 
         {
+            if (!isPlaying || previewSource == null) return playheadBeat;
+            
             float offsetSeconds = currentBeatmap.firstBeatOffset / 1000f;
             float secPerBeat = 60f / currentActiveBPM;
-            float songPosition = (float)(dspTime - lastBpmChangeTime);
-            if (songPosition < 0) songPosition = 0; 
-            return accumulatedBeats + (songPosition / secPerBeat);
+            return (previewSource.time - offsetSeconds) / secPerBeat;
         }
 
-        private void StartPreview()
+        private void StartPreviewFrom(float startBeat) 
         {
             if (currentBeatmap == null || currentBeatmap.musicClip == null) return;
-            if (previewSource == null)
-            {
-                GameObject go = new GameObject("[BeatmapEditor_AudioPreview]");
+            
+            if (previewSource == null) { 
+                GameObject go = new GameObject("[BeatmapEditor_Audio]"); 
                 go.hideFlags = HideFlags.HideAndDontSave; 
-                previewSource = go.AddComponent<AudioSource>();
-                tickSource = go.AddComponent<AudioSource>();
+                previewSource = go.AddComponent<AudioSource>(); 
+                tickSource = go.AddComponent<AudioSource>(); 
             }
-            previewSource.clip = currentBeatmap.musicClip;
-            previewSource.volume = 1f; 
+
+            if (activePreviewGO != null) { DestroyImmediate(activePreviewGO); activePreviewGO = null; activePreviewMinigame = null; }
+            previewEvents.Clear();
+            keyStates.Clear();
+
+            previewSource.clip = currentBeatmap.musicClip; 
             tickSource.clip = metronomeTickClip;
-            double startDelay = 0.25;
-            dspStartTime = AudioSettings.dspTime + startDelay;
-            currentActiveBPM = currentBeatmap.bpm;
-            lastBpmChangeTime = dspStartTime + (currentBeatmap.firstBeatOffset / 1000f);
-            accumulatedBeats = 0f;
-            previewSource.PlayScheduled(dspStartTime);
-            isPlaying = true;
-            nextBeatToTick = 0;
+            
+            float secPerBeat = 60f / currentBeatmap.bpm;
             float offsetSeconds = currentBeatmap.firstBeatOffset / 1000f;
-            float secPerBeat = 60f / currentActiveBPM;
-            while (offsetSeconds + (nextBeatToTick * secPerBeat) < 0) nextBeatToTick++;
-            nextTickTime = dspStartTime + offsetSeconds + (nextBeatToTick * secPerBeat);
+            float startTimeInSeconds = (startBeat * secPerBeat) + offsetSeconds;
+            
+            startTimeInSeconds = Mathf.Clamp(startTimeInSeconds, 0f, previewSource.clip.length);
+            
+            previewSource.time = startTimeInSeconds;
+            previewSource.Play(); 
+            
+            dspStartTime = AudioSettings.dspTime; 
+            currentActiveBPM = currentBeatmap.bpm;
+            accumulatedBeats = startBeat;
+            
+            isPlaying = true; 
+            isPaused = false;
+
+            nextBeatToTick = Mathf.CeilToInt(startBeat);
+
+            if (currentBeatmap.events != null)
+            {
+                BeatmapEvent lastSwitch = currentBeatmap.events.LastOrDefault(e => e.type == BeatmapEventType.MinigameBlock && e.blockID == "SwitchGame" && e.targetBeat <= startBeat);
+                if (lastSwitch != null && lastSwitch.minigamePrefab != null) 
+                {
+                    activePreviewGO = Instantiate(lastSwitch.minigamePrefab);
+                    activePreviewGO.hideFlags = HideFlags.HideAndDontSave; 
+                    
+                    var awakeMethod = activePreviewGO.GetComponent<MinigameBase>().GetType().GetMethod("Awake", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                    if (awakeMethod != null) awakeMethod.Invoke(activePreviewGO.GetComponent<MinigameBase>(), null);
+                    
+                    activePreviewMinigame = activePreviewGO.GetComponent<MinigameBase>();
+                    if (activePreviewMinigame != null) {
+                        activePreviewMinigame.OnPreLoad();
+                        activePreviewMinigame.OnStart(); 
+                        
+                        // NUEVO: Le avisamos al minijuego que empezamos una previsualización
+                        activePreviewMinigame.OnPreviewStart();
+                    }
+                }
+
+                foreach (var ev in currentBeatmap.events)
+                {
+                    var pEvent = new PreviewEvent { data = ev };
+                    
+                    if (startBeat >= ev.targetBeat + (ev.isStretchable ? ev.lengthInBeats : 0.1f)) {
+                        pEvent.hasFiredAction = true;
+                        pEvent.hasFiredPreWarning = true;
+                    }
+                    else if (ev.isStretchable && startBeat >= ev.targetBeat && startBeat < ev.targetBeat + ev.lengthInBeats) {
+                        pEvent.hasFiredAction = true;
+                        pEvent.hasFiredPreWarning = true;
+                        pEvent.isHolding = true;
+                        pEvent.isCueActive = true;
+                        pEvent.nextHoldTickToFire = Mathf.Round(startBeat * 2f) / 2f;
+                        if (pEvent.nextHoldTickToFire < startBeat) pEvent.nextHoldTickToFire += 0.5f;
+                    }
+                    else if (startBeat >= ev.targetBeat - ev.preWarningBeats && startBeat < ev.targetBeat) {
+                        pEvent.hasFiredPreWarning = true;
+                        pEvent.nextWarningBeatToFire = Mathf.CeilToInt(startBeat);
+                    }
+
+                    previewEvents.Add(pEvent);
+                }
+            }
+
+            GUI.FocusControl(null); 
+            EditorApplication.update -= EditorUpdateLogic;
             EditorApplication.update += EditorUpdateLogic;
         }
 
-        private void StopPreview()
+        private void PausePreview() 
         {
             isPlaying = false;
+            isPaused = true;
             EditorApplication.update -= EditorUpdateLogic;
-            if (previewSource != null)
-            {
-                DestroyImmediate(previewSource.gameObject);
-                previewSource = null;
-                tickSource = null;
-            }
+            
+            if (previewSource != null) previewSource.Stop(); 
+            
+            // NUEVO: Le avisamos al minijuego que se pausó el preview antes de destruirlo
+            if (activePreviewMinigame != null) activePreviewMinigame.OnPreviewStop();
+
+            if (activePreviewGO != null) { DestroyImmediate(activePreviewGO); activePreviewGO = null; activePreviewMinigame = null; }
+            previewEvents.Clear();
+            Repaint();
         }
 
-        private void EditorUpdateLogic()
+        private void StopPreview() 
         {
-            if (!isPlaying || previewSource == null)
-            {
-                StopPreview();
-                return;
+            isPlaying = false;
+            isPaused = false;
+            EditorApplication.update -= EditorUpdateLogic;
+            if (previewSource != null) { DestroyImmediate(previewSource.gameObject); previewSource = null; tickSource = null; }
+            
+            // NUEVO: Le avisamos al minijuego que se detuvo el preview antes de destruirlo
+            if (activePreviewMinigame != null) activePreviewMinigame.OnPreviewStop();
+
+            if (activePreviewGO != null) { DestroyImmediate(activePreviewGO); activePreviewGO = null; activePreviewMinigame = null; }
+            previewEvents.Clear();
+            keyStates.Clear();
+            Repaint();
+        }
+
+        private PlayerAction GetSimulatedPlayerAction()
+        {
+            if (keyStates.TryGetValue(KeyCode.Space, out bool space) && space) return PlayerAction.Pose_W;
+            if (keyStates.TryGetValue(KeyCode.T, out bool t) && t) return PlayerAction.Pose_T;
+            if (keyStates.TryGetValue(KeyCode.Y, out bool y) && y) return PlayerAction.Pose_Y;
+            if (keyStates.TryGetValue(KeyCode.LeftArrow, out bool l) && l) return PlayerAction.Giro_Izq;
+            if (keyStates.TryGetValue(KeyCode.RightArrow, out bool r) && r) return PlayerAction.Giro_Der;
+            return PlayerAction.Reposo;
+        }
+
+        private void EditorUpdateLogic() 
+        {
+            if (!isPlaying || previewSource == null) return;
+            
+            if (!previewSource.isPlaying) 
+            { 
+                PausePreview(); 
+                return; 
             }
-            double currentDspTime = AudioSettings.dspTime;
-            if (currentDspTime > dspStartTime + 0.1 && !previewSource.isPlaying)
-            {
-                StopPreview();
-                return;
+            
+            playheadBeat = CalculateCurrentBeat();
+            float currentBeat = playheadBeat;
+            
+            if (currentBeatmap.events != null) {
+                foreach (var ev in currentBeatmap.events) {
+                    if (currentBeat >= ev.targetBeat && currentBeat < ev.targetBeat + 0.1f) {
+                        if (ev.type == BeatmapEventType.ChangeVolume) previewSource.volume = ev.systemTargetValue; 
+                        else if (ev.type == BeatmapEventType.ChangeBPM && ev.systemTargetValue != currentActiveBPM) {
+                            currentActiveBPM = ev.systemTargetValue;
+                        }
+                    }
+                }
             }
-            float currentBeat = CalculateCurrentBeat(currentDspTime);
-            ProcessRealtimeEditorEvents(currentBeat);
+
             float secPerBeat = 60f / currentActiveBPM;
-            while (useMetronome && nextTickTime < currentDspTime + 0.1)
-            {
-                if (tickSource != null && tickSource.clip != null) tickSource.PlayScheduled(nextTickTime);
-                else if (tickSource == null && currentDspTime >= nextTickTime) EditorApplication.Beep(); 
-                nextBeatToTick++;
-                nextTickTime = lastBpmChangeTime + ((nextBeatToTick - accumulatedBeats) * secPerBeat);
+            double currentDspTime = AudioSettings.dspTime;
+            float exactBeatExpected = accumulatedBeats + (float)(currentDspTime - dspStartTime) / secPerBeat;
+
+            while (useMetronome && nextBeatToTick <= exactBeatExpected + 0.1f) {
+                double preciseTickTime = dspStartTime + ((nextBeatToTick - accumulatedBeats) * secPerBeat);
+                if (tickSource != null && tickSource.clip != null) tickSource.PlayScheduled(Mathf.Max((float)currentDspTime, (float)preciseTickTime));
+                nextBeatToTick++; 
             }
+
+            ProcessPreviewEvents(currentBeat);
+            Repaint(); 
         }
 
-        private void ProcessRealtimeEditorEvents(float currentBeat)
+        private void ProcessPreviewEvents(float currentBeat)
         {
-            if (currentBeatmap.events == null) return;
-            foreach (var ev in currentBeatmap.events)
+            foreach (var pEvent in previewEvents)
             {
-                if (currentBeat >= ev.targetBeat && currentBeat < ev.targetBeat + 0.1f)
+                if (pEvent.data.type != BeatmapEventType.MinigameBlock) continue;
+
+                float warningBeat = pEvent.data.targetBeat - pEvent.data.preWarningBeats;
+                
+                if (!pEvent.hasFiredPreWarning && currentBeat >= warningBeat)
                 {
-                    if (ev.type == BeatmapEventType.ChangeVolume) previewSource.volume = ev.systemTargetValue; 
-                    else if (ev.type == BeatmapEventType.ChangeBPM && ev.systemTargetValue != currentActiveBPM && ev.systemTargetValue > 0)
+                    pEvent.hasFiredPreWarning = true;
+                    pEvent.nextWarningBeatToFire = Mathf.CeilToInt(warningBeat);
+
+                    if (pEvent.data.blockID == "SwitchGame")
                     {
-                        accumulatedBeats = ev.targetBeat;
-                        lastBpmChangeTime = AudioSettings.dspTime;
-                        currentActiveBPM = ev.systemTargetValue;
+                        if (pEvent.data.minigamePrefab != null)
+                        {
+                            if (activePreviewGO != null) DestroyImmediate(activePreviewGO);
+                            activePreviewGO = Instantiate(pEvent.data.minigamePrefab);
+                            activePreviewGO.hideFlags = HideFlags.HideAndDontSave; 
+                            
+                            var awakeMethod = activePreviewGO.GetComponent<MinigameBase>().GetType().GetMethod("Awake", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                            if (awakeMethod != null) awakeMethod.Invoke(activePreviewGO.GetComponent<MinigameBase>(), null);
+
+                            activePreviewMinigame = activePreviewGO.GetComponent<MinigameBase>();
+                            if (activePreviewMinigame != null) 
+                            {
+                                activePreviewMinigame.OnPreLoad();
+                                activePreviewMinigame.OnStart(); // Agregado para consistencia
+                                // NUEVO: Avisamos al minijuego que entra a escena durante el scrub
+                                activePreviewMinigame.OnPreviewStart();
+                            }
+                        }
+                    }
+                    else
+                    {
+                        if (pEvent.data.requiresInput) pEvent.isCueActive = true;
+                        if (activePreviewMinigame != null) activePreviewMinigame.OnBlockWarning(pEvent.data.blockID, pEvent.data.parameters);
+                    }
+                }
+
+                if (pEvent.hasFiredPreWarning && !pEvent.hasFiredAction)
+                {
+                    if (currentBeat >= pEvent.nextWarningBeatToFire)
+                    {
+                        int beatsLeft = Mathf.RoundToInt(pEvent.data.targetBeat - pEvent.nextWarningBeatToFire);
+                        if (beatsLeft > 0 && activePreviewMinigame != null)
+                        {
+                            activePreviewMinigame.OnBlockBeatWarning(pEvent.data.blockID, beatsLeft, pEvent.data.parameters);
+                        }
+                        pEvent.nextWarningBeatToFire++;
+                    }
+                }
+
+                if (!pEvent.hasFiredAction && currentBeat >= pEvent.data.targetBeat)
+                {
+                    pEvent.hasFiredAction = true;
+                    if (pEvent.data.blockID == "SwitchGame")
+                    {
+                        if (activePreviewMinigame != null) activePreviewMinigame.OnStart();
+                    }
+                    else if (!pEvent.data.requiresInput)
+                    {
+                        if (activePreviewMinigame != null) activePreviewMinigame.ExecuteBlock(pEvent.data.blockID, pEvent.data.parameters);
+                    }
+                }
+
+                if (pEvent.isCueActive && pEvent.data.requiresInput)
+                {
+                    if (autoplayMode)
+                    {
+                        if (currentBeat >= pEvent.data.targetBeat && !pEvent.isHolding)
+                        {
+                            if (pEvent.data.isStretchable)
+                            {
+                                pEvent.isHolding = true;
+                                if (activePreviewMinigame != null) activePreviewMinigame.OnCueHoldStart(pEvent.data.blockID, TimingAccuracy.Perfect, pEvent.data.parameters);
+                            }
+                            else
+                            {
+                                pEvent.isCueActive = false;
+                                if (activePreviewMinigame != null) activePreviewMinigame.OnCueSuccess(pEvent.data.blockID, TimingAccuracy.Perfect, pEvent.data.parameters);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        PlayerAction currentAction = GetSimulatedPlayerAction();
+                        if (!pEvent.isHolding)
+                        {
+                            float difference = Mathf.Abs(currentBeat - pEvent.data.targetBeat);
+                            if (difference <= pEvent.data.tolerance)
+                            {
+                                if (currentAction == pEvent.data.expectedPose && currentAction != PlayerAction.Reposo)
+                                {
+                                    if (pEvent.data.isStretchable)
+                                    {
+                                        pEvent.isHolding = true;
+                                        if (activePreviewMinigame != null) activePreviewMinigame.OnCueHoldStart(pEvent.data.blockID, TimingAccuracy.Perfect, pEvent.data.parameters);
+                                    }
+                                    else
+                                    {
+                                        pEvent.isCueActive = false;
+                                        if (activePreviewMinigame != null) activePreviewMinigame.OnCueSuccess(pEvent.data.blockID, TimingAccuracy.Perfect, pEvent.data.parameters);
+                                    }
+                                }
+                            }
+                            else if (currentBeat > pEvent.data.targetBeat + pEvent.data.tolerance)
+                            {
+                                pEvent.isCueActive = false;
+                                if (activePreviewMinigame != null) activePreviewMinigame.OnCueMiss(pEvent.data.blockID, pEvent.data.parameters);
+                            }
+                        }
+                        else 
+                        {
+                            if (currentAction != pEvent.data.expectedPose)
+                            {
+                                pEvent.isHolding = false;
+                                pEvent.isCueActive = false;
+                                if (activePreviewMinigame != null) activePreviewMinigame.OnCueHoldDrop(pEvent.data.blockID, pEvent.data.parameters);
+                            }
+                        }
+                    }
+                }
+
+                if (pEvent.isHolding && pEvent.data.isStretchable)
+                {
+                    if (pEvent.nextHoldTickToFire == -999f) 
+                    {
+                        pEvent.nextHoldTickToFire = Mathf.Round(currentBeat * 2f) / 2f;
+                    }
+
+                    if (currentBeat >= pEvent.nextHoldTickToFire)
+                    {
+                        float targetEndBeat = pEvent.data.targetBeat + pEvent.data.lengthInBeats;
+                        float beatsLeftToRelease = targetEndBeat - pEvent.nextHoldTickToFire;
+                        
+                        if (beatsLeftToRelease > 0 && activePreviewMinigame != null)
+                        {
+                            activePreviewMinigame.OnCueHoldTick(pEvent.data.blockID, pEvent.nextHoldTickToFire, beatsLeftToRelease, pEvent.data.parameters);
+                        }
+                        pEvent.nextHoldTickToFire += 0.5f;
+                    }
+
+                    float totalDuration = pEvent.data.lengthInBeats;
+                    float elapsed = currentBeat - pEvent.data.targetBeat;
+                    
+                    if (elapsed >= totalDuration)
+                    {
+                        pEvent.isHolding = false;
+                        pEvent.isCueActive = false;
+                        if (activePreviewMinigame != null) activePreviewMinigame.OnCueHoldComplete(pEvent.data.blockID, pEvent.data.parameters);
+                    }
+                    else
+                    {
+                        float progress = Mathf.Clamp01(elapsed / totalDuration);
+                        if (activePreviewMinigame != null) activePreviewMinigame.OnCueHoldUpdate(pEvent.data.blockID, progress, pEvent.data.parameters);
                     }
                 }
             }
         }
 
-        private void OnDestroy()
-        {
-            StopPreview(); 
-        }
+        private void OnDestroy() { StopPreview(); }
     }
 }

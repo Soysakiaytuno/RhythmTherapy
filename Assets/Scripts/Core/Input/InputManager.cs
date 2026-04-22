@@ -4,15 +4,14 @@ using UnityEngine;
 namespace RhythmHealth.Core.Input
 {
     /// <summary>
-    /// El Traductor. Corre en el Hilo Principal, lee el buzón del UDPReceiver y despacha eventos de Unity.
+    /// El Traductor. Corre en el Hilo Principal.
+    /// AHORA IGNORA MENSAJES VIEJOS PARA EVITAR LAG ACUMULATIVO.
     /// </summary>
     [RequireComponent(typeof(UDPReceiver))]
     public class InputManager : MonoBehaviour
     {
-        // Evento al que se suscribirán los Minijuegos
         public event Action<PlayerAction> OnInputReceived;
         
-        // Exponemos la acción actual por si algún script necesita leerla directamente
         public PlayerAction CurrentAction { get; private set; } = PlayerAction.Reposo;
 
         private UDPReceiver udpReceiver;
@@ -20,55 +19,92 @@ namespace RhythmHealth.Core.Input
         private void Awake()
         {
             udpReceiver = GetComponent<UDPReceiver>();
-            Debug.Log($"<color=#00FF00>➔ Acción detectada por IA: {CurrentAction}</color>");
         }
 
         private void Update()
         {
-            // El Hilo Principal revisa el buzón seguro en cada frame
+            bool inputChangedThisFrame = false;
+            string latestValidMessage = null;
+
+            // 1. LA MAGIA ANTI-LAG: 
+            // Vaciamos el buzón entero a la velocidad de la luz, pero SOLO nos guardamos el último mensaje.
+            // Así evitamos procesar poses "viejas" que causan el retraso.
             while (udpReceiver.messageQueue.TryDequeue(out string rawMessage))
             {
-                // 🔴 NUEVO: DEBUG AGRESIVO
-                // Esto imprimirá en amarillo cualquier pulso eléctrico que llegue de Python
-                Debug.Log($"<color=#FFFF00>[TEST RED] Paquete crudo recibido: '{rawMessage}'</color>");
+                latestValidMessage = rawMessage;
+            }
+
+            // 2. Procesamos SOLAMENTE el mensaje más reciente de este frame
+            if (latestValidMessage != null)
+            {
+                string cleanMessage = latestValidMessage.Trim().Replace("\"", "").Replace(" ", "_");
+                string lowerMsg = cleanMessage.ToLower();
                 
-                ProcessMessage(rawMessage);
+                if (lowerMsg == "neutral" || lowerMsg == "fondo" || lowerMsg == "nada" || lowerMsg == "vacio")
+                {
+                    cleanMessage = "Reposo";
+                }
+                else if (lowerMsg == "orquesta_w")
+                {
+                    cleanMessage = "Pose_W";
+                }
+
+                if (Enum.TryParse(cleanMessage, true, out PlayerAction parsedAction))
+                {
+                    if (parsedAction != CurrentAction)
+                    {
+                        CurrentAction = parsedAction;
+                        inputChangedThisFrame = true;
+                    }
+                }
+                else if (!cleanMessage.StartsWith("{") && !cleanMessage.StartsWith("["))
+                {
+                    Debug.LogWarning($"<color=#FFA500>[InputManager] Advertencia: No reconozco la pose '{cleanMessage}'.</color>");
+                }
+            }
+
+            // 3. Simulación de Teclado
+            #if UNITY_EDITOR || UNITY_STANDALONE
+            PlayerAction kbAction = GetKeyboardAction();
+            
+            if (kbAction != PlayerAction.Reposo && kbAction != CurrentAction)
+            {
+                CurrentAction = kbAction;
+                inputChangedThisFrame = true;
+            }
+            else if (CurrentAction != PlayerAction.Reposo && ReleasedAnyKey())
+            {
+                CurrentAction = PlayerAction.Reposo;
+                inputChangedThisFrame = true;
+            }
+            #endif
+
+            // 4. Disparar el evento instantáneo
+            if (inputChangedThisFrame)
+            {
+                OnInputReceived?.Invoke(CurrentAction);
+                Debug.Log($"<color=#00FFFF>➔ Avatar detectó cambio a: {CurrentAction}</color>");
             }
         }
 
-        private void ProcessMessage(string rawMessage)
+        private PlayerAction GetKeyboardAction()
         {
-            // Quitamos espacios extra que puedan venir de Python
-            string cleanMessage = rawMessage.Trim();
+            if (UnityEngine.Input.GetKey(KeyCode.Space) || UnityEngine.Input.GetKey(KeyCode.W)) return PlayerAction.Pose_W;
+            if (UnityEngine.Input.GetKey(KeyCode.T)) return PlayerAction.Pose_T;
+            if (UnityEngine.Input.GetKey(KeyCode.Y)) return PlayerAction.Pose_Y;
+            if (UnityEngine.Input.GetKey(KeyCode.LeftArrow)) return PlayerAction.Giro_Izq;
+            if (UnityEngine.Input.GetKey(KeyCode.RightArrow)) return PlayerAction.Giro_Der;
+            return PlayerAction.Reposo;
+        }
 
-            // Convertimos el texto de Python a nuestro Enum fuertemente tipado
-            if (Enum.TryParse(cleanMessage, out PlayerAction parsedAction))
-            {
-                // Solo disparamos el evento si la pose cambió, para no saturar el sistema
-                if (parsedAction != CurrentAction)
-                {
-                    CurrentAction = parsedAction;
-                    
-                    // Disparamos el evento hacia los minijuegos o el sistema de Ritmo
-                    OnInputReceived?.Invoke(CurrentAction);
-                    
-                    // Debug para verificar que funciona en la consola de Unity
-                    Debug.Log($"<color=#00FF00>➔ Acción detectada por IA: {CurrentAction}</color>");
-                }
-            }
-            else
-            {
-                // Si Python manda configuración (como la lista de cámaras en JSON)
-                if (cleanMessage.StartsWith("{") || cleanMessage.StartsWith("["))
-                {
-                    Debug.Log($"[InputManager] Paquete de configuración recibido: {cleanMessage}");
-                    // TODO: Pasar al SettingsManager
-                }
-                else
-                {
-                    Debug.LogWarning($"[InputManager] Texto desconocido de Python: {cleanMessage}");
-                }
-            }
+        private bool ReleasedAnyKey()
+        {
+            return UnityEngine.Input.GetKeyUp(KeyCode.Space) || 
+                   UnityEngine.Input.GetKeyUp(KeyCode.W) || 
+                   UnityEngine.Input.GetKeyUp(KeyCode.T) || 
+                   UnityEngine.Input.GetKeyUp(KeyCode.Y) || 
+                   UnityEngine.Input.GetKeyUp(KeyCode.LeftArrow) || 
+                   UnityEngine.Input.GetKeyUp(KeyCode.RightArrow);
         }
     }
 }

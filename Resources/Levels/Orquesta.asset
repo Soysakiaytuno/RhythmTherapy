@@ -1,0 +1,555 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7f1c7b7fff424724e9af30ce1a4b3616, type: 3}
+  m_Name: Orquesta
+  m_EditorClassIdentifier: 
+  songTitle: Orchestra
+  musicClip: {fileID: 8300000, guid: b5cbc15c95a435e43a8e0759bde35f6a, type: 3}
+  bpm: 130
+  firstBeatOffset: 0
+  events:
+  - targetBeat: 0
+    preWarningBeats: 0
+    lengthInBeats: 0.5
+    isStretchable: 0
+    type: 2
+    minigamePrefab: {fileID: 0}
+    blockID: 
+    requiresInput: 0
+    expectedPose: 0
+    tolerance: 0
+    parameters: []
+    systemTargetValue: 0.8
+  - targetBeat: 0
+    preWarningBeats: 0
+    lengthInBeats: 11
+    isStretchable: 0
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: SwitchGame
+    requiresInput: 0
+    expectedPose: 1
+    tolerance: 0
+    parameters: []
+    systemTargetValue: 0.8
+  - targetBeat: 29
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 41
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 61
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 69
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 77
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 89
+    preWarningBeats: 4
+    lengthInBeats: 8
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 109
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 117
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 133
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 145
+    preWarningBeats: 4
+    lengthInBeats: 8
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 157
+    preWarningBeats: 4
+    lengthInBeats: 8
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 173
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 181
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 189
+    preWarningBeats: 4
+    lengthInBeats: 8
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 205
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 213
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 221
+    preWarningBeats: 4
+    lengthInBeats: 8
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 237
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 245
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 253
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 261
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 269
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 277
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 285
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 293
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 301
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 309
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 317
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 329
+    preWarningBeats: 4
+    lengthInBeats: 8
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 349
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 357
+    preWarningBeats: 4
+    lengthInBeats: 4
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
+  - targetBeat: 369
+    preWarningBeats: 4
+    lengthInBeats: 8
+    isStretchable: 1
+    type: 0
+    minigamePrefab: {fileID: 528396040391739747, guid: c8234a5d7ed2fb74ebe492f39034d739, type: 3}
+    blockID: Action_HoldW
+    requiresInput: 1
+    expectedPose: 1
+    tolerance: 0
+    parameters:
+    - key: pitch
+      stringValue: 
+      floatValue: 0
+      intValue: 0
+    systemTargetValue: 0.8
