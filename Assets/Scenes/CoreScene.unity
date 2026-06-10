@@ -1999,8 +1999,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 2c2c3be559a0eee42bad33d128f59c66, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  ocultarConsola: 1
-  usarEjecutable: 1
+  ocultarConsola: 0
+  usarEjecutable: 0
   nombreEjecutable: app.exe
   pythonCommand: python
 --- !u!1 &652064863
@@ -3218,7 +3218,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 2d4f8ab7cf09d2242ae881e14d1fe0b2, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  listenPort: 5005
+  listenPort: 5006
 --- !u!4 &1017962634
 Transform:
   m_ObjectHideFlags: 0

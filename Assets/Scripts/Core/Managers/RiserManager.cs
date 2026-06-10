@@ -11,8 +11,8 @@ namespace RhythmHealth.Core
     public class BackendLauncher : MonoBehaviour
     {
         [Header("Configuración")]
-        [Tooltip("Oculta la ventana de comandos de Python para que sea invisible al jugador.")]
-        public bool ocultarConsola = true;
+        [Tooltip("Mantenlo en false para poder ver la ventana de la cámara de OpenCV y los logs de Keras.")]
+        public bool ocultarConsola = false;
         
         [Header("Modo de Ejecución")]
         [Tooltip("Activa esto si ya convertiste app.py a app.exe con PyInstaller.")]
@@ -49,7 +49,7 @@ namespace RhythmHealth.Core
 
                 if (zombiesKilled > 0)
                 {
-                    UnityEngine.Debug.Log($"<b>[BackendLauncher]</b> 🧹 Se limpiaron {zombiesKilled} procesos 'zombie' ({targetProcessName}) para liberar los puertos 8000 y 8765.");
+                    UnityEngine.Debug.Log($"<b>[BackendLauncher]</b> 🧹 Se limpiaron {zombiesKilled} procesos 'zombie' ({targetProcessName}).");
                 }
             }
             catch 
@@ -78,6 +78,7 @@ namespace RhythmHealth.Core
                     // Ejecutamos app.exe directamente, sin comandos extra
                     startInfo.FileName = Path.Combine(backendPath, nombreEjecutable);
                     startInfo.Arguments = ""; 
+                    UnityEngine.Debug.LogWarning($"<b>[BackendLauncher]</b> ⚠️ Ejecutando archivo compilado: {nombreEjecutable}. Si modificaste app.py, los cambios NO se verán hasta que vuelvas a compilar el .exe.");
                 }
                 else
                 {
@@ -89,8 +90,9 @@ namespace RhythmHealth.Core
                 // Ejecución silenciosa y nativa
                 if (ocultarConsola)
                 {
-                    startInfo.UseShellExecute = true; 
-                    startInfo.WindowStyle = ProcessWindowStyle.Hidden; 
+                    startInfo.Arguments += " --headless";
+                    startInfo.UseShellExecute = false; 
+                    startInfo.CreateNoWindow = true; 
                 }
                 else
                 {
